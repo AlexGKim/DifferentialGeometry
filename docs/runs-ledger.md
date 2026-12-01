@@ -2209,3 +2209,1124 @@ here only because it has settled to within 1 ms across all four chains.
 0.47 and 4365 to 5332 gradients per clean draw — it never showed the predicted
 1.57x, which at this noise floor is not evidence against the whitening and is
 moot now that the Grassmannian form subsumes it.
+
+## 2026-11-27 — the turning pair's other gauge, `<x_psi> = 0`, and what a basis change could and could not fix
+
+`stan/rot_xg.stan`, new. `hier_rot` with Eq. (gauge)'s second turning condition
+traded: `<Psi_0, Psi_1>_Gse = 0` becomes `sum(x_psi) = 0`. Seven substantive
+lines — `mu_x_psi` deleted, the orthogonalisation of `d_til` against `ce`
+deleted, the `std_normal` on the discarded component deleted, the oblique
+Jacobian `+log||Gse ce||` kept, and `x_psi_bar` in generated quantities read as
+`d_til' Gse ce` so the branch label still means what it meant in every earlier
+run. The Jacobian must stay: `d_til` is flat on `R^Kpsi` here and flat on the
+hyperplane there, and `|det[B | ce]| = 1/||Gse ce||` relates the two measures.
+Dropping it would silently be a different prior on `c`.
+
+**Why.** `<Psi_0, Psi_1> = 0` forbids `Psi_0` from carrying any part of the
+mode's shape, so the mean amplitude has to carry it, and `mu_x_psi` came out
+-3.59 to -3.83 across the draws below. That mean is the lever multiplying every
+`Psi_1` coefficient into every object's `psi`. Both conditions are bases of the
+same 2-plane; neither is more physical.
+
+**The gate: an exact reparameterisation.** Stan reports 399 unconstrained
+coordinates against `hier_rot`'s 400 — the redundant direction gone. Mapping a
+stored draw across by `d_til(xg) = de + mu_x_psi * ce` with `x_psi_dev` shared
+leaves `alpha_n` and `Psi_0 + x_psi,n Psi_1` bit-identical, so `log_prob` must
+differ by exactly `-std_normal_lpdf(t)` with `t = d_til' Gse ce`:
+
+```
+  jacobian=0        measured            predicted           error
+  c2last     +0.967771911335   +0.967771911334   +9.3e-13
+  c3last     +0.920630313969   +0.920630313971   -2.4e-12
+  c4last     +1.016676907864   +1.016676907861   +3.4e-12
+  c2mid      +1.027403664426   +1.027403664416   +1.0e-11
+```
+
+Four draws, three chains. `E[x_psi^2]` falls 19.6->6.7, 23.0->8.3, 23.5->9.0,
+20.2->8.6: a 2.62 to 2.92x lever reduction with `sd(x_psi)` unchanged.
+
+### What it does, over nine draws of runs/depth-k812-n60
+
+Full Hessian of `-lp` in the sampler's own unconstrained coordinates,
+`jacobian=1`, central differences on the reported gradients at `h = 1e-4`, with
+`h = 2e-4` agreeing to 1e-6 on the largest eigenvalue and 4e-3 on the smallest.
+Nine draws from chains 2, 3, 4. Ratio `<PsiPsi>=0 -> <x_psi>=0`, per draw:
+
+| quantity | median | range | n improved |
+|---|---|---|---|
+| global `max|l|` | 0.991 | 0.968 to 0.995 | — |
+| `max|l|` of the `w_coef` block | 0.180 | 0.155 to 0.263 | 9/9 |
+| the lever, diag `z_c` over diag `d_til` | 0.196 | 0.166 to 0.277 | 9/9 |
+| `H[z_c, d_til]` scaled, rms | 0.221 | 0.200 to 0.317 | 9/9 |
+
+The mechanism is confirmed: the turning block's largest curvature falls 5.6x,
+the lever 5.1x and the `Psi_0`/`Psi_1` reinforcement 4.5x, every draw, with
+spreads of 1.5 to 1.7x on quantities that moved by 5x. At `c2last` the stiff
+turning direction leaves the top five of the full spectrum altogether — second
+stiffest `1.37e7` with `w_coef` weight 0.866 becomes `5.24e6` with weight 0.214.
+
+**The step size cannot move.** The global `max|l|` is `b_0` in both gauges —
+weight 0.935 on the stiffest eigenvector, diagonal curvature `8.87e7`, identical
+to five figures across the gauge change. `eps ~ 1/sqrt(max|l|)` is therefore
+untouched.
+
+### Cost: 1.5x, measured once the per-object valleys are excluded
+
+`sqrt(cond)` after preconditioning by `diag(H)^-1/2`, the best a diagonal metric
+can do, in three windows:
+
+| window | median ratio | geometric mean | range | n improved |
+|---|---|---|---|---|
+| all 400/399 coordinates | 0.548 | 0.663 | 0.282 to 4.063 | 7/9 |
+| the five softest dropped | 0.665 | 0.665 | 0.529 to 0.815 | 9/9 |
+| the 38 `w_coef` coordinates alone | 0.714 | 0.827 | 0.395 to 3.556 | 6/9 |
+| **softest five and the `z_c` radial direction both dropped** | **0.746** | **0.695** | **0.468 to 0.887** | **9/9** |
+
+The last row is the one to quote. It removes both the per-object valleys and the
+gauge-redundant coordinate identified below, and it is the only window in which
+every draw agrees and the range is narrower than the effect: **1.4x.**
+
+The full window is noise: its five softest directions are per-object amplitude
+valleys — `x_psi_dev` 0.78 to 0.93 with `w_coef` 0.03 to 0.05, and `mu_x_psi`
+weight 0.0000 in every one of them — so they are the same physics in both gauges
+and their eigenvalues swing by 0.24 to 11.0x between the two. Dropping them
+leaves a clean 1.5x reduction, nine draws of nine, range narrower than the
+effect. The `w_coef`-only window is also noisy, because removing the per-object
+coordinates removes the compensation the coefficients lean on.
+
+**Withdrawn: the variance-collapse claim.** At four draws the preconditioned
+condition number of `hier_rot` spanned 2.96e3 to 1.34e4, a 4.54x swing, against
+`rot_xg`'s 3.26e3 to 5.72e3, 1.76x, and that was reported here as the likely
+route by which the gauge could help a frozen metric. Five further draws refute
+it: on the full spectrum `rot_xg` spans 2.10e3 to 2.02e4, **9.59x against
+4.54x**, driven by one draw (`c3a`, ratio 4.06). In the trimmed window the two
+are indistinguishable, 2.25x against 2.14x. The gauge does not stabilise the
+curvature; it lowers it by 1.5x.
+
+### What a different function basis could and could not fix
+
+`H[d_til, d_til]` is the turning basis's Gram under the measure AND the
+inverse-variance weights the likelihood actually uses, so its condition number
+is the basis's own conditioning with the gauge and the sampler factored out.
+Over the same nine draws:
+
+```
+  cond(d_til)      8.67e6 .. 1.25e7     x  1.44     the Psi_0 basis
+  cond(b_til)      3.40e5 .. 3.74e5     x  1.10     the q_0 basis
+  cond(z_c)        2.11e7 .. 1.20e9     x 56.75     the normalised mode
+  cond(w_coef)     5.81e7 .. 6.94e8     x 11.95
+```
+
+**The basis contributes the stable part.** ~1e7 in the turning block and ~3.5e5
+in the traversal block, both steady to 1.1 to 1.4x across the posterior, and a
+stable quadratic form is exactly what `R` removes. So a better basis attacks what
+a rotation already handles.
+
+**Corrected the same day: `cond(z_c)` is not a diagnostic and the 56.75x is
+mostly an artefact.** The radial direction of `z_c` is gauge-redundant --
+`c = ct/sqrt(ct' Gse ct)` divides it out of the forward map and only
+`z_c ~ std_normal()` sees it -- so `cond(z_c)` depends on a coordinate the
+likelihood cannot read. The delta scan below proves it at its control point: the
+same physical point with `z_c` rescaled by 1.706 moves `cond(z_c)` by 25x and
+`lp`, `max|l|`, `cond(d_til)` and `cond(b_til)` by under 1e-4. Projecting that one
+direction out, over the same nine draws:
+
+```
+  cond(z_c)  <PsiPsi>=0   2.11e7 .. 1.20e9  x 56.75  ->  3.10e5 .. 1.19e6  x 3.84
+  cond(z_c)  <x_psi>=0    7.39e6 .. 1.24e8  x 16.77  ->  2.11e5 .. 1.17e6  x 5.58
+  trim       <PsiPsi>=0    414.6 ..  934.6  x  2.25  ->    292.9 ..  754.5  x 2.58
+  trim       <x_psi>=0     289.8 ..  621.5  x  2.14  ->    248.6 ..  560.7  x 2.26
+```
+
+So the curvature varies by 2.3 to 2.6x between draws, not by 50x, which is what
+the 2026-11-25 entry's "a factor of several between typical draws" already said.
+Nothing here names a single unstable block.
+
+Three consequences for basis choice.
+
+**Same span is a no-op.** Chebyshev, Fourier in a rescaled variable, symmetric
+rather than triangular orthonormalisation, Gram-Schmidt in another order,
+re-orthonormalising under the data measure: all span the same functions, so each
+is a fixed linear change of coordinates, which is `R`. The data-measure variant
+is already priced in the 2026-11-25 entry at 1.8x on the joint `[c,d]` block.
+
+**The resolution is still misplaced, and `delta` is the knob.** The `Psi_0`
+information spectrum decays smoothly over seven orders across twelve modes —
+ratios to the largest `1.0, 9.5e-2, 2.7e-2, 8.9e-3, 5.9e-3, 3.3e-3, 9.1e-4,
+5.0e-4, 2.4e-4, 5.0e-5, 2.2e-6, 1.1e-7` — and the epochs are bimodal in
+`u = asinh(s/delta)` with an empty middle. Per tenth of `[-8.07, +8.07]`, left
+to right: `376 410 247 131 97 53 89 269 797 1213`. At `delta = 5e-3`, `|s| <
+0.01` mag is 17.9 percent of each half-interval and holds 3.69 percent of the
+3682 epochs. `src/dgsn/stan/data.py` raised `delta` from 3e-4 to 5e-3 for this
+exact reason and states that at `Kpsi = 12` the basis cannot form a feature
+narrower than about 1e-2 mag — which, taken at its word, is an argument that
+`delta` should be at or above 1e-2, since below that it spends interval on
+structure it cannot represent. Untested; one number in `data.json`, no new Stan
+code, and the Hessian instrument prices it in minutes. Note also that
+`model-definition.tex` Eq. (umap) still states `delta = 3e-4` and is stale
+against every run on disk since.
+
+**The one genuinely different family is local support.** B-splines in `u` with
+knots at the epoch quantiles flatten that spectrum by construction, each
+coefficient being informed by a comparable number of epochs. Eq. (gauge) carries
+over untouched, both conditions being inner products and `turning_gram_ext` the
+same integral against a different row. By the table above it would buy the
+stable part only, so it is not worth building before the `delta` scan.
+
+### `b_0` and `mu_x_p` are outside `R`, and theirs is the tightest coupling found
+
+```
+  (b_0, mu_x_p), nine draws
+  normalised Hessian coupling   +0.9552 .. +0.9795
+  cond of the 2x2 block          340.5 .. 729.7      sqrt 18.45 .. 27.01
+```
+
+`b_0` sits outside the rotated block because `traversal_row` drops the constant
+so that `q_1(0) = 0` can be imposed, and `mu_x_p` because it is a hierarchical
+mean, so the preconditioner cannot rotate the pair against each other. `sqrt`
+18 to 27 against an overall 2.9e3 to 1.3e4 is a small share, but it is steady to
+2x and costs one widened `R`. A basis-handling defect, not a basis choice.
+
+### What this leaves
+
+`rot_xg` is worth adopting on its own merits independent of speed: one
+coordinate fewer, no direction pinned by a prior alone, the same posterior to
+9e-13, and the sign convention of every run on record preserved exactly. On
+cost it predicts 1.5x, which is below what a pair of sampling runs can resolve —
+the 2026-11-23 entry records two runs of one model differing by 2x — so a
+paired run is justified only alongside a second change. The `delta` scan is the
+cheapest candidate for that second change and is the next measurement.
+
+No sampling run of `rot_xg` has been made.
+
+## 2026-11-27 — the delta scan: the asinh scale is not a lever
+
+Asked after the entry above suggested `delta` should be raised. It should not.
+`delta = 5e-3` is where it belongs, and the argument that produced the
+suggestion was wrong about which way the Gram moves.
+
+**Method.** The turning basis is Legendre in `u = asinh(s/delta)`, so `delta`
+changes the span and there is no exact map between two values of it. Three
+things make a clean comparison possible anyway. The traversal sector and `s(p)`
+do not involve `delta`, so the epoch arclengths and `(z_a, b_til)` carry over
+unchanged. `c' Gse c = int Psi_1^2 ds` over the gauge span in ARCLENGTH, which
+is `delta`-independent as a functional of `Psi_1`, so a fit that reproduces
+`Psi_1` automatically satisfies Eq. (gauge)'s normalisation -- checked below at
+0.92 to 1.03 against the `c_0` the program emits. And `rot_xg` does not project
+`d_til`, so `d_til` IS `Psi_0`'s coefficient vector and the fit lands directly in
+the sampled coordinates. So: take one draw, read `Psi_0` and `Psi_1` at the 3682
+epoch arclengths off `forward.stan`'s `Xu` at the old `delta`, least-squares them
+onto `forward.stan`'s `Xu` at the new one, and the result is the nearest point
+carrying the same physical curve. Stan evaluates every basis row; this is linear
+algebra on what it produced.
+
+**The floor.** At `delta = 5e-3` the projection is the identity to 1.1e-14 in
+both functions, and the only difference from the point it was rebuilt from is the
+radial scale of `z_c`, which the gauge divides out:
+
+```
+  ||z_c|| original 3.648520, rebuilt 2.138278
+  half the difference of squares   4.3697 nats
+  measured lp gap                  4.3697 nats
+  max|l| 1.00009x   cond(d_til) 1.00001x   cond(b_til) 1.00000x   trim 1.00573x
+  cond(z_c) 0.04055x   <- and this is why cond(z_c) is not a diagnostic
+```
+
+Four decimals on the lp gap, so the forward map is identical and the harness is
+exact. The `cond(z_c)` line is the correction folded into the entry above.
+
+### The screen: larger delta is monotonically worse
+
+`G = sum_i r_i' r_i` over the epoch arclengths, `r = [1, Ptilde_1..Ptilde_11]`,
+one weight per epoch -- the basis's conditioning under the measure the data
+impose, with no fit and no sampler in it:
+
+```
+   delta   |u| range at the epochs   cond(G_ep)    sqrt
+   1e-03       -9.41 ..  9.38        1.5505e+03   39.38
+   2e-03       -8.72 ..  8.69        1.2656e+03   35.58   <- minimum
+   5e-03       -7.80 ..  7.77        1.4364e+03   37.90   <- current
+   1e-02       -7.11 ..  7.08        1.8231e+03   42.70
+   2e-02       -6.42 ..  6.39        2.4215e+03   49.21
+   5e-02       -5.50 ..  5.47        3.6667e+03   60.55
+   1e-01       -4.81 ..  4.78        5.1100e+03   71.48
+   5e-01       -3.20 ..  3.17        1.3299e+04  115.32
+```
+
+Monotone above 2e-3 and 9x worse by 0.5. **`delta = 5e-3` is within 1.14x of the
+optimum.** The argument it was raised against -- that at 5e-3 the central three
+tenths of the `u` interval hold 6.5 percent of the epochs, and `|s| < 0.01` mag
+takes 17.9 percent of each half-interval for 3.69 percent of them -- is a true
+statement about interval occupancy and not an argument about conditioning. The
+modes are orthonormal under flat `du`, so an interval stretch carrying few epochs
+costs little; compressing the interval concentrates the epoch measure against
+that flat one and makes the mismatch larger. Occupancy is the wrong functional.
+
+**Second finding from the same screen.** `cond(G_ep)` is ~1.4e3 against ~1e7 for
+`H[d_til, d_til]`. So roughly four orders of the `Psi_0` block's conditioning
+come from the likelihood's per-epoch weighting -- `delta cosh u` alone spans four
+orders across the window, as Section 5.1 records -- and not from where the basis
+puts its modes. Any basis can address the 1.4e3 and no basis can address the
+rest.
+
+### Representability: a factor of two in delta costs 2 to 4 percent of Psi_0
+
+```
+   delta  rms resid Psi_0  rms resid Psi_1  dense grid Psi_0   lp at the projected point
+   2e-03       7.618e-02       1.603e-02         1.117e-01        -31672.67
+   5e-03       1.093e-14       7.394e-16         8.998e-15        -31389.99
+   1e-02       7.522e-02       1.222e-02         7.349e-02        -31715.60
+   2e-02       1.524e-01       2.199e-02         1.171e-01        -31941.62
+   5e-02       2.360e-01       2.907e-02         1.188e-01        -31846.69
+```
+
+`Psi_0` spans 4.11 rad over the epochs, so a factor of two either way loses 2 to
+4 percent of its range. Two resolutions agree -- the 3682 epochs and a 1201-point
+dense grid on the gauge span, within 50 percent of each other -- so the residual
+is the basis and not the sample. The `lp` column is 280 to 550 nats below the
+control and is an UPPER bound on the loss, no refit having been done.
+
+### The curvature shows no trend with delta, and the scan cannot resolve one
+
+Full 399-coordinate Hessian of `-lp` in `rot_xg`'s unconstrained coordinates at
+each projected point, `jacobian=1`, `h = 1e-4`:
+
+```
+   delta     max|l|   trim sqrt(cond)   cond(d_til)   cond(b_til)
+   2e-03  9.221e+07         3.8248e+02    5.0258e+05    3.4797e+05
+   5e-03  9.418e+07         3.0756e+02    4.7747e+05    3.5215e+05
+   1e-02  9.455e+07         2.9643e+02    9.2118e+06    3.4503e+05
+   2e-02  9.413e+07         4.2967e+02    2.9828e+05    3.4531e+05
+   5e-02  9.325e+07         2.5557e+02    2.5808e+07    3.5175e+05
+```
+
+`max|l|` is flat to 2 percent -- it is `b_0`, which does not involve `delta`.
+The trimmed condition number runs 256 to 430, a 1.68x range with no monotone
+trend, against the 2.14 to 2.26x that the same quantity spans across nine draws
+at FIXED `delta`. So the `delta` dependence is smaller than the draw-to-draw
+variation and one draw cannot resolve it; what the scan does establish is that
+there is no large gain sitting there. `cond(d_til)` scatters 86x with no trend and
+is not interpretable at a point 280 to 550 nats off its own posterior.
+
+### What this leaves
+
+`delta` is not a lever: the screen puts the current value within 1.14x of the
+best available, raising it costs representability, and the curvature shows no
+trend. The entry above suggested the opposite and is wrong on that point.
+
+What survives of the basis question: a different basis can address `cond(G_ep)`
+~1.4e3 and nothing beyond it, because the remaining four orders are the
+likelihood's weighting. Local support with knots at the epoch quantiles would
+flatten the spectrum, and 1.4e3 is the whole prize -- against a realised
+preconditioned condition number of 2.5e2 to 7.5e2 on the window that matters, so
+the prize is not obviously larger than what is already paid. Nothing here
+recommends building it.
+
+No refit was done at any `delta`, and no sampling run.
+
+## 2026-11-30 — a power tail is worse than the log tail at every exponent
+
+`stan/soft_gram.stan`, new, `fixed_param` only. Asked whether a softer map than
+Eq. (umap)'s `asinh` -- a power rather than a logarithm in the tail -- conditions
+the turning basis better against the epochs.
+
+**The family.** `u_n(s) = n sinh(asinh(s/delta)/n)`, inverse
+`s = delta sinh(n asinh(u/n))`. Odd, analytic at the anchor, strictly
+increasing, `u = s/delta` to first order there, tail
+`u ~ (n/2)(2s/delta)^(1/n)`: a power law of exponent `1/n`. `n = 1` is exactly
+linear in `s` and `n -> infinity` is exactly Eq. (umap), so one parameter joins
+the two ends with no discontinuity at either, and both directions are closed
+form -- which the quadrature needs as much as the epochs do. Analytic at zero
+is the binding requirement and rules out the obvious candidates: a plain
+`sign(s)|s/delta|^beta`, or `((1+|s|/delta)^q - 1)/q`, has a jump in its second
+derivative at `s = 0` and so a kink in `kappa` at the anchor, where `kappa0` is
+reported. This family has `du/ds = 1/delta` at `s = 0` for every `n`.
+
+Nothing in `dgsn_functions.stan` is touched and nothing is copied out of it:
+`turning_row`, `turning_shift` and `turning_transform` take `u` and an interval
+and are map-agnostic, so the basis is the same construction on a different
+coordinate and the map is an inline expression. The one thing not reusable is
+`turning_gram_s`, whose measure factor `delta*cosh(u)` is Eq. (umap)'s Jacobian,
+so the Gram is integrated in ARCLENGTH over the gauge span instead, where the
+measure is plain and no Jacobian appears; `grid_edges`, `grid_nodes` and
+`grid_weights` build that rule.
+
+**Two floors, both passed.** `s -> u -> s` round trips to 1.3e-14. Against
+`forward.stan` at the same `delta`, with `n_soft` large:
+
+```
+  n_soft = 1e4   max|dXu| 2.148e-07   max|dGs| 3.698e-07  (rel 2.1e-07)
+  n_soft = 1e6   max|dXu| 2.148e-11   max|dGs| 3.698e-11  (rel 2.1e-11)
+```
+
+Exactly the 1/n^2 of the family's own truncation, so the program reduces to
+Eq. (umap) and not to something near it. The arclength quadrature is identical
+to every printed digit at `mg` = 1000, 2000 and 4000 panels a side, so the rule
+is converged and the two resolutions agree.
+
+### The scan
+
+`cond(Gs^-1/2 G_ep Gs^-1/2)` over the 3682 epoch arclengths of
+`runs/depth-k812-n60`, the 2026-11-25 entry's statistic, where 1 means the gauge
+measure and the epoch measure agree:
+
+```
+  n_soft      5e-03     2e-02     5e-02     1e-01     3e-01     5e-01     1e+00
+    1.00    58026.3   58026.3   58026.3   58026.3   58026.3   58026.3   58026.3
+    1.25     5303.0    5309.5    5331.0    5381.6    5683.0    6086.4    7424.7
+    1.50      979.3     984.4     997.6    1024.1    1161.4    1339.0    1961.9
+    2.00      120.2     122.5     127.3     135.6     175.0     226.4     429.5
+    3.00       61.9      55.3      49.6      44.9      44.0      58.8     130.9
+    5.00       90.7      70.1      57.5      48.9      37.7      37.0      72.1
+   10.00      117.5      81.9      63.4      52.3      38.2      35.2      57.3
+   30.00      127.3      86.0      65.4      53.5      38.4      35.0      53.8
+Eq.(umap)     128.5      86.6      65.6      53.7      38.5      35.0      53.3
+```
+
+At `n = 1` the statistic is `delta`-independent, as it must be: a linear map
+makes `delta` an affine rescaling of `u` and Legendre is affine-invariant. That
+row is the check that the scan is wired correctly, and it is also Section 2.3's
+own argument quantified -- **a polynomial in arclength is 1660x worse against
+the data's measure than the current map.**
+
+**The minimum over the whole surface is at `n -> infinity`: the log tail.**
+34.97 at Eq. (umap) with `delta = 0.5`, against 128.53 at the run
+configuration. Every power tail is worse than the log tail at the `delta` that
+suits it, and the approach is monotone in `n` for `delta >= 0.3`. There are
+interior optima in `n` at small `delta` -- 61.9 at `n = 3`, `delta = 5e-3`,
+which is 2.08x better than the current configuration -- so if `delta` were held
+at 5e-3 a cube-root tail would help. But raising `delta` alone does better than
+any shape change, so the shape is not where the gain is.
+
+**The whole available gain is 3.68x and it is in `delta`.** The direction is the
+opposite of what the 2026-11-27 delta entry concluded; that entry screened on
+the raw `cond(G_ep)`, which the 2026-11-25 entry explicitly warns confounds the
+measure with the basis, and its conclusion that softening is monotonically worse
+is withdrawn. Corrected: on the whitened statistic `delta` improves monotonically
+from 3e-4 (270.2) through 5e-3 (128.5) to a minimum near 0.5 (35.0), then rises
+sharply -- 53.3 at 1.0, 282 at 2.0, 1100 at 3.0. So the data want a linear core
+out to roughly 0.5 mag with a logarithmic tail beyond it, which is `asinh` at
+`delta = 0.5`; both ends of the family are much worse.
+
+### What is still not established
+
+The mismatch is a weak predictor and this entry does not claim a sampler gain
+from it. Two things stand against: the 2026-11-25 entry records rung 1 having the
+larger mismatch and converging cleanly, and the 2026-11-27 Hessians found no
+trend in the trimmed preconditioned condition number over `delta` = 2e-3 to
+5e-2, where the mismatch improved 2.5x with no response. Those Hessians were at
+projected points rather than at each map's own posterior, which is the gap. A
+refit at `delta` in {5e-3, 1e-1, 3e-1, 5e-1} is running; until it lands, the
+3.68x is a statement about the basis's inner products and not about cost.
+
+No sampling run at any `delta` or any `n_soft`.
+
+## 2026-11-30 — kc8-k812-n60 finished and beat its Kc = 12 pair sevenfold; the Hessian prediction was wrong where it mattered
+
+`stan/hier_rot`, `Kq = 8`, `Kpsi = 12`, **`Kc = 8`** -- Eq. (basispsi)'s
+coefficients of `Psi_1` held at zero past order 8, `Psi_0` untouched. Four
+chains, 500 warmup + 500 sampling, `adapt delta=0.8`, `max_depth=12`, seed 1,
+`qbar_on = 1`, sixty objects. The pair is `qbar-gfix-k812-n60`, same program,
+same data dict but for `Kc`, same seed, same inits. Both finished.
+
+### The prediction, and which part of it failed
+
+Made from a single-draw FD Hessian before either run: about 4 percent cheaper
+per draw, treedepth saturation unchanged, a real loss of fit, and **no reason to
+expect better R-hat**. Three of the four hold. The fourth is the one that
+decides whether the model converges, and it is wrong.
+
+```
+                                   Kc = 8            Kc = 12
+  divergence, chains 1-4     0.000 0.006 0.000 0.000   0.940 0.016 0.002 0.008
+  fraction at the cap        0.996 0.994 1.000 1.000   0.060 0.984 0.998 0.992
+  median n_leapfrog           4095  4095  4095  4095    1149  4095  4095  4095
+  eps * n_leapfrog            5.66  4.81  3.51  4.17    1.20  3.39  2.59  3.64
+  lp mean, pooled                 -31443.00              -31399.06
+  global max R-hat                   1.1122                 1.6164
+  global coords > 1.05             15 of 188              147 of 204
+  R-hat of the d block, median       1.0131                 1.3025
+  ESS per 1e6 gradients: lp           35.95                   4.61
+                     kappa0           27.73                   2.98
+                  x_psi_bar           27.22                   3.51
+                      c_bar           42.08                   8.16
+                   mu_delta           12.37                   2.21
+```
+
+Saturation unchanged: both pinned at 4095. Loss of fit real: **46.04 nats**
+over 3682 epochs, 0.0125 nats per epoch, which is the capacity the Kc = 8 test
+was built to price and which the gauge-fixed `c.8`, `c.9`, `c.11` at 5.1, 14.6
+and 6.6 sigma said was in use. **Mixing seven to fourteen times better per
+gradient.**
+
+**It is not the collapsed chain.** `qbar-gfix` chain 1 carries the truncation
+signature -- 0.940 divergent, median 1149 leapfrogs, 6 percent at the cap -- and
+dropping it is the obvious confound to remove:
+
+```
+                                  chains  max R-hat  >1.05   d med   ESS/1e6g lp  kappa0
+  Kc = 8,  all four                   4     1.1122   15/188  1.0131      35.95    27.73
+  Kc = 12, all four                   4     1.6164  147/204  1.3025       4.61     2.98
+  Kc = 12, chain 1 dropped            3     1.3685   96/204  1.1814       4.99     1.97
+  Kc = 8,  chain 1 dropped            3     1.1557   20/188  1.0117      34.69    24.78
+```
+
+Removing the collapsed chain moves `Kc = 12` from 1.6164 to 1.3685 and its ESS
+per gradient not at all. Three chains against three, the gap is 7.0x on `lp` and
+12.6x on `kappa0`.
+
+**What moved is the `d` block.** `Psi_0`'s coefficients -- the slow direction the
+depth run localised, median R-hat 1.122 there with all twelve above 1.05 -- come
+back at **1.0131** under `Kc = 8` against 1.3025 (1.1814 without chain 1).
+Truncating `Psi_1` fixed `Psi_0`'s mixing. The worst global block is now `b`
+(median 1.0584) and `a` (median 1.0367, max 1.1122), the traversal pair, which
+no previous run had at the top.
+
+### Why the instrument missed it, stated as a limit on the instrument
+
+The single-draw Hessian called the cost correctly in order of magnitude -- the
+realised step-size ratio is 1.28x against a predicted 1.010 to 1.043 -- and said
+nothing about mixing. It could not: a Hessian describes the STIFFEST directions,
+and the four dropped coordinates carried 0.2 percent of the stiffest one, which
+is why they read as harmless. Mixing is set by the SLOWEST directions, and
+nothing in a single-draw curvature measures those. The instrument's record is
+now: it predicts `eps` and the trajectory length a posterior wants, and it does
+not predict effective sample size per gradient. The `rot_xg` gauge's predicted
+1.4x inherits that caveat in full.
+
+**Wall clock is not comparable between these two runs and is not quoted.**
+`kc8` reports 0.104 to 0.112 s per gradient against `qbar-gfix`'s 0.068 to
+0.069, 1.55x apart on a model with four FEWER coordinates, because `kc8` shared
+the machine with `depth-k812-n60` and several Hessian batches. Gradients per
+effective sample is the machine-independent quantity and is what the table
+carries.
+
+### depth-k812-n60 — the treedepth cap at 13, finished
+
+Three chains continuing `qbar-gfix` chains 2, 3, 4 from their frozen metrics and
+last draws, `adapt engaged=0`, `max_depth=13`, 300 draws, no warmup. So it is a
+continuation at a larger cap and not an independent run.
+
+```
+  divergence          0.033  0.007  0.050
+  fraction at 8191    0.790  0.993  0.720
+  median n_leapfrog    8191   8191   8191
+  eps * n_leapfrog    6.788  5.189  7.271     (against 2.59 to 3.64 at the cap of 4095)
+  lp mean           -31396  -31401  -31396
+  global max R-hat    ~1.18 (b);  mu_delta 1.1497 over 300 draws
+```
+
+Doubling the cap doubles the realised trajectory length in each chain's own
+units and the cap is **still saturated**, so the length the posterior wants
+remains unmeasured and is above 8191. Divergences stay in the few-percent band
+rather than falling, so against `qbar-gfix`'s healthy chains the cap was not
+what was causing them; it was causing chain 1's collapse. Mixing did not
+improve. Raising the cap is not the fix.
+
+### What this changes
+
+`Kc` is the live lever, ahead of the gauge (1.4x predicted, unmeasured) and well
+ahead of the arclength map (no realised effect found). A `Kc` ladder at fixed
+`Kpsi = 12` -- 6, 8, 10, 12 -- is the next run to make, and the quantity to read
+is ESS per gradient on `lp` and `kappa0` with the fit loss in nats beside it.
+Note what the 46.04 nats do and do not say: they say the capacity is used
+in-sample, not that it should be kept. **Evaluation is out-of-sample** and has
+not been re-established, so no choice of `Kc` is claimed here.
+
+### Correction the same day: the 3.68x is one draw, and the statistic does not separate the two runs
+
+Three measurements against the entry above, all on `gram_empirical.stan`'s
+Grams, linear algebra outside.
+
+**The gain over fourteen draws of two runs, not one.**
+
+```
+  delta = 0.1:  median 1.81x  geometric mean 1.74x  range 1.01-2.42  improved 14/14
+  delta = 0.5:  median 2.05x  geometric mean 1.74x  range 0.67-3.40  improved 11/14
+```
+
+Same geometric mean, but `delta = 0.5` is worse than the current 5e-3 at three
+of fourteen draws, one as bad as 0.67x. The 3.68x and the location of the
+optimum both came from a single draw. **If `delta` changes, 0.1 is the
+defensible value**, improving at every draw for a median 1.81x.
+
+**The prize is smaller where it would now be applied.** At `delta = 0.1`, median
+2.29x (range 2.10 to 2.42) on `depth-k812-n60`'s epochs at `Kc = 12`, against
+1.59x (1.01 to 1.87) on `kc8-k812-n60`'s at `Kc = 8`.
+
+**The block that is slow now has no prize.** After `Kc = 8` the worst global
+blocks are `b` (median R-hat 1.0584) and `a` (1.0367), the traversal pair. Its
+own scale sits at mismatch 17.60 at `delta_p = 1` against a minimum of 14.13 at
+`delta_p = 0.5`: 1.25x available. And `delta` is the arclength scale and does not
+enter the traversal basis at all.
+
+**The statistic is the same in the run that mixes and the run that does not.**
+Both finished runs sit at `delta = 5e-3`:
+
+```
+  kc8-k812-n60         turning mismatch  median 113.6  range  96.8-132.8  (8 draws)
+  qbar-gfix-k812-n60   turning mismatch  median 112.2  range 104.8-126.1  (6 draws)
+```
+
+1.2 percent apart, against 7.8x in ESS per gradient and max R-hat 1.11 against
+1.62. So the measure mismatch cannot be what gates convergence here, which is
+what the 2026-11-25 entry's rung-1 observation already said and is now said with
+a 7.8x contrast to explain.
+
+What still argues for it: the mismatch is a condition number whose denominator is
+the least-informed direction, so unlike `max|l|` it does carry slow-end
+information, and it is therefore not the error that made the `Kc = 8` prediction
+wrong. But it does not separate these two runs and `Kc` does. **A `Kc` ladder
+ranks ahead of a `delta` arm.** `delta` costs one number in `data.json`, so it
+loses nothing by waiting, and it should be its own arm rather than folded into a
+`Kc` run.
+
+## 2026-11-30 — the Kc ladder, launched
+
+Two new rungs, `Kc = 6` and `Kc = 10`, at `Kpsi = 12`, `Kq = 8`, `Ka = 8`, sixty
+objects. `Kc = 8` (`kc8-k812-n60`) and `Kc = 12` (`qbar-gfix-k812-n60`) are
+already on disk at the identical configuration, so the ladder is four rungs for
+the cost of two runs.
+
+Everything but `Kc` is held. Each rung's `data.json` is
+`qbar-gfix-k812-n60/data.json` with `Kc` changed and `R` resized to
+`(Ka-1)+(Kq-1)+Kc+Kpsi` -- 32, 34, 36, 38 -- and identity as it is at every rung.
+Each rung's inits are the same four starts with the `z_c` tail dropped, entries
+`Kc+1 .. Kpsi`, which is exactly how the `Kc = 8` rung was built. **Gate: the
+recipe reproduces the `Kc = 8` inits already on disk to zero difference in every
+chain**, so the two existing rungs are on the ladder and not merely near it.
+
+```
+  ./stan/hier_rot sample num_samples=500 num_warmup=500 save_warmup=1 \
+    adapt delta=0.8 algorithm=hmc engine=nuts max_depth=12 \
+    id=$c random seed=1 data file=$R/data.json init=$R/inits-$c.json \
+    output file=$R/hier_rot-$c.csv refresh=100
+```
+
+Four chains each, seed 1, identical to both finished rungs. `max_depth` stays
+at 12 although `Kc = 8` saturated it at 99.4 to 100 percent: comparability with
+the two rungs already run is worth more than a bigger cap, and under saturation
+every clean draw costs 4095 at every rung, so gradients per effective sample is
+still a fair comparison. The depth-13 continuation showed raising the cap does
+not fix mixing anyway.
+
+Starting `lp__`: -38728.6 at `Kc = 6`, -40543.9 at 8, -33548.9 at 10, -31455.4
+at 12. Not monotone in `Kc` -- where a truncated start lands is not ordered by
+how much was truncated -- and `Kc = 8` recovered from the worst of them to
+-31443.0, so the spread is not informative about the rungs.
+
+**What will be read**, in this order: ESS per gradient on `lp__` and `kappa0`,
+global max R-hat and the count over 1.05, the R-hat of the `d` block, and the
+pooled `lp` as the in-sample fit loss in nats. `Kc = 8` against `Kc = 12` gave
+35.95 against 4.61 ESS per 1e6 gradients, 1.1122 against 1.6164, 1.0131 against
+1.3025, and 46.04 nats. Wall clock will not be quoted: eight chains and a
+`rot_xg` optimisation share six performance cores, and the per-gradient time is
+load-contaminated, which is why the readout is per gradient.
+
+What the ladder cannot settle: **evaluation is out-of-sample** and has not been
+re-established, so the ladder measures what each `Kc` costs to sample and what
+it costs in-sample, and does not choose `Kc`.
+
+### The refit: the softer map fits monotonically worse, and delta stays at 5e-3
+
+`runs/dscan-refit`, `stan/rot_xg`, four values of `delta` from the same starting
+curve, L-BFGS at an identical budget per rung so that the comparison is of the
+bases and not of how long each was allowed to search. Two budgets, 1500 and 3000
+iterations, as the two-resolutions check. Wall time doubles with the budget at
+every rung (ratio 1.90 to 2.04), so the full budget ran and no rung stopped early
+on a tolerance.
+
+The fit measure is `sum(ll_sn)`, what the target receives under Eq. (18).
+**Not `lp__`**: that carries the gauge Jacobian `log||Gse ce||`, which is a
+function of `delta`, so it is not comparable across rungs.
+
+```
+   delta      ll @1500       ll @3000   cost vs 5e-3   sigma_b g  sigma_b r
+   5e-03      -31300.9       -31286.3            0.0     0.03030    0.04202
+   1e-01      -31372.4       -31345.6          -59.2     0.03050    0.04278
+   3e-01      -31503.5       -31473.7         -187.3     0.03367    0.04647
+   5e-01      -31691.2       -31649.6         -363.2     0.03990    0.04792
+
+  ranking at 1500 iterations:  0.005 > 0.1 > 0.3 > 0.5
+  ranking at 3000 iterations:  0.005 > 0.1 > 0.3 > 0.5
+```
+
+Monotone in `delta`, identical ranking at both budgets, so the ordering is not a
+budget artefact. `delta = 0.1`, the value the fourteen-draw screen picked out as
+the only robust improvement, **costs 59.2 nats**; 0.3 costs 187 and 0.5 costs
+363. The per-band model error rises with it -- `sigma_b` in g from 0.03030 to
+0.03050, 0.03367, 0.03990 and in r from 0.04202 to 0.04278, 0.04647, 0.04792 --
+which is the calibrated reading: a softer map cannot describe the turn, and the
+fitted floor inflates to absorb what it misses.
+
+**So `delta` stays at 5e-3.** The case for raising it rested on
+`cond(Gs^-1/2 G_ep Gs^-1/2)` improving by a robust 1.81x at `delta = 0.1`. Set
+against that: the statistic is identical in `kc8-k812-n60` and
+`qbar-gfix-k812-n60` (113.6 against 112.2) while their ESS per gradient differs
+7.8x, so it does not track mixing on this model; the full-Hessian scan found no
+trend in the trimmed condition number over `delta` = 2e-3 to 5e-2; and the fit
+cost is now measured at 59 nats. A measured loss against an unmeasured gain in a
+statistic with no demonstrated connection to the thing being bought.
+
+Caveats, stated rather than buried: these are equal-effort optima and not
+converged modes, and 59 nats is in-sample. **Evaluation is out-of-sample** and
+has not been re-established, so the 59 nats says the softer basis describes the
+training photometry worse, not that it predicts worse. The direction is
+unambiguous at two budgets and that is enough to stop pursuing `delta`.
+
+The arclength map thread is closed: Eq. (umap)'s `asinh` at `delta = 5e-3` is
+kept, a power tail is worse at every exponent (2026-11-30, above), and a softer
+`delta` is worse in fit. What remains open from the basis question is local
+support, whose entire prize the 2026-11-30 entry bounds at `cond(G_ep)` ~1.4e3
+against a realised 2.5e2 to 7.5e2, which is not obviously a prize.
+
+### The second anchor is real, and it is `Kc` that removes it
+
+Asked whether a change of `delta` could connect the inconsistent chains, which
+is a different question from conditioning: `R` and the gauge are linear and
+preserve any barrier exactly, while `delta` changes the span and so could in
+principle remove one. It does not, and the reason is worth recording because it
+also resolves the "untested and recorded" flag of the 2026-11-25 entry.
+
+**The global blocks are a ridge, not basins.** `qbar-gfix`, post-warmup:
+
+```
+  lp__      chain means -31405.3 -31393.6 -31403.2 -31394.1   within-sd 15.9
+            between/within 0.74   half-to-half drift +0.18 +0.02 +0.01 +0.09   disjoint 0/6
+  d.1       chain means   +1.628   +1.875   +2.116   +1.884   within-sd 0.141
+            between/within 3.47   half-to-half drift -0.51 -0.04 -0.35 -0.46   disjoint 1/6
+  mu_x_psi  between/within 1.00   half-to-half drift -0.86 +0.01 +0.10 -0.36   disjoint 0/6
+```
+
+`lp__` overlaps across all four chains and every chain drifts 0.3 to 1.1
+within-sd between its own halves while the means sit 1 to 3.5 sd apart.
+Separated basins would show an `lp` offset and stationary chains. `kc8` has the
+same structure with between/within 0.14 to 0.74 and nothing disjoint.
+
+**The per-object block does have two sets.** Three objects of sixty have `x_psi`
+with disjoint 95 percent intervals between chains:
+
+```
+  qbar-gfix  x_psi.38  R-hat 4.259  disjoint 3/6  sd 0.413   +0.368  -0.284  -4.089  -0.280
+             x_psi.14  R-hat 4.136  disjoint 4/6  sd 0.461   +3.181  -0.782  +2.261  -0.867
+             x_psi.30  R-hat 1.700  disjoint 1/6  sd 1.780  +15.101  +9.996  +9.008  +9.865
+```
+
+`x_psi.14` is a 2--2 split about 7 sd wide with drift under 0.3 in every chain:
+chains 1 and 3 in one branch, 2 and 4 in the other, each stationary. This is
+the degeneracy the 2026-11-25 entry flagged and could not test -- at large
+`|x_psi|`, `psi` winds through `+3pi/2`, `cos psi = 0` acquires a second
+solution, and a second approximate anchor comes with it. **Observed.** It also
+explains that entry's `s_epoch` max R-hat of 4.19: epochs 1844 to 1847 are one
+object whose arclengths differ between chain 1 and the rest.
+
+**`delta` cannot reach it.** The branch is a property of the curve geometry, not
+of how `psi` is coordinatised in arclength: any reparameterisation of `s`, soft
+or hard, admits the same winding, so the second anchor survives it. This was the
+one failure mode where changing the span could have helped where a linear change
+cannot, and it does not.
+
+**`Kc = 8` removes it.**
+
+```
+  kc8        objects with any disjoint 95% pair: 0 of 60
+             max per-object x_psi R-hat 1.041   (against 4.259)
+             x_psi.14  R-hat 1.041  disjoint 0/6  sd 1.651  +0.391 +0.752 +1.351 +0.768
+```
+
+The mechanism is in the numbers: the mean amplitude falls from -3.59 to -2.28
+and `x_psi.14`'s within-chain sd grows 0.461 to 1.651, so `psi` no longer winds
+far enough for the second anchor to be reachable and two narrow branches become
+one broad distribution. So the `Kc = 8` result is not only 7x in ESS per
+gradient; it also removes a discrete per-object degeneracy that no
+reparameterisation could. The ladder should be read with that in mind: the
+quantity to watch alongside ESS per gradient is **how many objects of sixty show
+a disjoint `x_psi` between chains**, which is 3 at `Kc = 12` and 0 at `Kc = 8`.
+
+### `kc8` has no second solution anywhere, and the crossing count is the statistic
+
+Asked whether `Kc = 8` itself showed two solutions across its four chains. It
+does not, and the check above was too narrow to have settled it -- it tested
+per-object `x_psi` 95 percent intervals plus three named globals. Widened to
+**all 4952 varying coordinates** of `kc8-k812-n60` post-warmup (1269 model
+coordinates and 3683 `s_epoch`), the largest between-chain mean separation is
+**0.74 pooled within-sd** and nothing is disjoint at 95 percent. The worst are
+`a.1` and `a.5` at 0.74 and the `b` block at 0.57 to 0.66 -- the traversal pair,
+slow but overlapping. `flip_q` and `flip_psi` are constant at 0 and 1 in all four
+chains, so no chain carries a different branch label.
+
+Nor was there a split that later merged. Max separation by warmup window,
+including the 451--500 segment where the metric is frozen:
+
+```
+                 w 100-250  w 250-450  w 451-500  s 500-750  s 750-1000
+  lp__              0.37       0.24       0.72       0.34       0.23
+  d.1               0.56       0.35       1.48       0.59       0.31
+  mu_x_psi          0.33       0.37       0.92       0.42       0.40
+  x_psi.14          0.89       0.84       1.50       0.58       0.63
+  sigma_b.1         0.29       0.28       0.82       0.18       0.20
+  kappa0            0.44       0.31       0.71       0.41       0.48
+```
+
+**Crossings of the pooled median are a better statistic than R-hat or
+disjointness** for this question, because they separate a traversed ridge from a
+barrier without reference to interval width:
+
+```
+                       x_psi.14    chain means   within-sd   median crossings
+  qbar-gfix (Kc = 12)             +3.181 -0.782   0.405 0.526        0   0
+                                  +2.261 -0.867   0.266 0.646        0   0
+  kc8       (Kc = 8)              +0.391 +0.752   1.120 1.526      265 240
+                                  +1.351 +0.768   2.331 1.630      203 219
+```
+
+Four stationary chains 7 sd apart with zero crossings is the two-solution
+signature, and it belongs to `Kc = 12`. At `Kc = 8` every chain spends 0.44 to
+0.54 of its draws on each side. The two runs are reported in one entry above,
+which is where they are easy to transpose. The other four-chain two-mode result
+on record is `stage3-k1212-n60-floor`'s, at `hier_common` with `Kq = Kpsi = 12`
+and barrier heights attached -- a different program and a different basis size
+from this ladder.
+
+### `kc8`'s R-hat tail: one global direction, then twenty-one objects, ending at 1.11
+
+Rank-normalised split R-hat, max of bulk and tail, over all 8633 non-constant
+quantities of `kc8-k812-n60` post-warmup. The entry above quoted the global
+blocks only (max 1.1122, 15 of 188 over 1.05); this is the whole run.
+
+```
+  median 1.0031   75% 1.0070   90% 1.0152   95% 1.0221
+     99% 1.0439  99.5% 1.0599  99.9% 1.0857   max 1.1112
+  > 1.01  1478 (17.1%)    > 1.05  66 (0.76%)    > 1.10  4 (0.05%)    > 1.20  0
+```
+
+De-aliased -- dropping the `_rel` copies and `w_coef`, which repeat
+`z_a`/`b_til`/`z_c`/`d_til` -- 61 quantities exceed 1.05, 10 exceed 1.08 and two
+exceed 1.10. The max agrees with the global-block figure of 1.1122 to 0.001,
+the difference being tie handling in the rank transform.
+
+**The tail is entirely bulk-driven.** All 61 have `R-hat_bulk > R-hat_tail`,
+median 1.0638 against 1.0089, and the largest `R-hat_tail` anywhere in the run
+is **1.0355** at `b.2`. The chains disagree on where these coordinates sit, not
+on their spread -- slow traversal, consistent with the crossing counts above.
+
+**Composition of the >1.05 set:**
+
+```
+  a.1 1.111  z_a.1 1.104     the same coordinate, pre- and post-R; the only two above 1.10
+  b.1 1.097  b_til.1 1.088  b.5 1.084  b.4 1.061  b.7 1.059
+  d_dev    21 objects   4 5 7 8 9 10 12 13 15 19 20 21 31 37 41 45 46 50 53 58 60
+  delta_t  11 objects   13 17 20 25 37 41 45 46 50 53 60   (9 shared with d_dev)
+  s_epoch  19 epochs    runs 3501-3508, 2663-2667, 2956-2958, 1364-1366
+  lp_sn     1 object    50
+```
+
+The `s_epoch` entries are not independent: each run is consecutive epochs of one
+object -- 3501-3508 is object 60, 2663-2667 is 46, 2956-2958 is 53, 1364-1366 is
+20 -- and all four are already in the `d_dev` and `delta_t` lists. The
+per-object part of the tail is therefore twenty-one objects of sixty counted in
+up to four blocks, with `delta_t` and `d_dev` moving together in nine of them: a
+time offset trading against a `Psi_0` deviation.
+
+Shape of the high end: one global direction at 1.11, the traversal pair `(a, b)`
+behind it at 1.06 to 1.10, a per-object plateau at 1.05 to 1.09, and nothing
+above 1.12.
+
+### Per-object `x_psi` R-hat does not track data quality, and the statistic barely tracks itself
+
+Asked whether a per-supernova data quality issue correlates with high `x_psi`
+R-hat. It does not, on either finished run, and the null has a cause worth
+recording.
+
+**The join is gated.** `stage3_sample(n_per_fifth=12)` regenerated from
+`dgsn.data.sample` reproduces `kc8-k812-n60`'s `start`, `stop` and `N = 3682`
+exactly, so object `i` in the CSV is object `i` in the quality table. Metrics
+come through `likelihood_epochs`, so the mask `flag & 31 == 0`, the
+`in_baseline` exclusion, `lc["filter"]` and the phase window are the run's own.
+
+**Twenty metrics, two runs, nothing survives and the signs flip.** Spearman of
+per-object `x_psi` R-hat against per-band epoch counts, pre-peak `g` counts,
+detections, median/max/summed SNR, phase limits, largest gaps, `z`, `mwebv`,
+SALT2 `x1` and `c`, and `m_bright`:
+
+```
+  strongest   kc8 (Kc = 8)    x1  -0.262  p 0.043      |  x1:  -0.262 vs +0.049
+              qbar  (Kc = 12)  c  -0.278  p 0.032      |  c:   -0.056 vs -0.278
+                                                        |  n:   +0.246 vs +0.022
+```
+
+Twenty tests puts the threshold near 0.0025 and neither reaches it. Where `kc8`
+is strongest the sign is backwards from a data-quality story: more epochs and
+smaller `g` gaps go with worse R-hat.
+
+**The ceiling that explains the null.** Per-object R-hat reproduces between the
+two runs at rho `+0.241` (p 0.064), bulk ESS at `+0.213` (p 0.102). Under 6
+percent shared variance in the response, no covariate can correlate strongly
+with it; much of the per-object spread is noise in R-hat itself. Any future
+attempt at this question must quote that number first.
+
+**The one suggestive thing, and why it is not a result.** Four objects mix badly
+in both runs, and their weaker band is thin:
+
+```
+  obj 14  ZTF19acjtkha  n=23  n_g=8   n_r=15  n_g_pre=3    R-hat 1.021 / 2.057
+  obj 30  ZTF19aadoocn  n=17  n_g=10  n_r=7                      1.034 / 1.524   fewest epochs in the sample
+  obj 56  ZTF20abeywdn  n=80  n_g=6   n_r=74                     1.029 / 1.383   clears min_epochs=5 by one
+  obj  2  ZTF18abvejbm  n=33  n_g=18  n_r=15  n_g_pre=15         1.022 / 1.520
+  min(n_g, n_r): these four median 7.5, the other fifty-six 20.5, MW p = 0.010
+```
+
+Object 56 rests its colour direction on six `g` epochs against seventy-four `r`.
+But the set was chosen after seeing the R-hats, fourteen metrics were tested on
+it, so p = 0.010 is about 0.14 corrected; `min(n_g, n_r)` over all sixty
+correlates `+0.183` (kc8) and `-0.043` (Kc = 12), both null; and object 2 is a
+counterexample with fifteen pre-peak `g` epochs and mid-pack coverage. At most a
+threshold among the thinnest objects, not a gradient. **Not established.**
+
+**Pre-registered test, for the ladder.** One metric, one comparison per run, no
+post-hoc selection: `min(n_g, n_r)` of the objects with the worst `x_psi` R-hat
+in `kc6-k812-n60` and `kc10-k812-n60` against the other fifty-six. Low in both
+makes it real; either one not low means the four-object signal was the hand-picked
+set.
+
+### Only one object has a barrier, it is 11.4 nats, and the globals' slowness is the per-object block seen edge-on
+
+Asked whether annealing the per-supernova parameters would give them enough
+freedom to explore. Three measurements, and they point away from annealing and
+towards a wider `R`.
+
+**The barrier, measured.** Object `i`'s `x_psi` moved from one chain's branch to
+another's, everything else frozen at that chain's median-`lp` non-divergent
+draw, the other 59 absorbing the sum-to-zero compensation (-D/59, about 0.04
+each); `lp` from `./stan/hier_rot log_prob constrained_params=... jacobian=1`,
+so Stan evaluates every basis, quadrature and clamp. Every constraint in the
+`parameters` block is convex, so the interpolated points are valid.
+
+```
+  Kc = 12  object 14   +2.114 -> -0.494   barrier 11.4 nats at t = 0.33
+           object 38   +0.101 -> -5.107   none: monotone, 41 nats of pure slope
+           object 30  +10.604 -> +15.842  none: monotone, 11.5 nats of slope
+  control  two draws of chain 3, object 14         none
+  control  kc8 object 14, chain 1 -> 3             none (2.1 nats uphill throughout)
+  two resolutions: 11.38 (21 points) / 11.43 (41 points), argmin t = 0.350 / 0.325
+```
+
+**This retracts part of the entry above.** Objects 38 and 30 are not two sets.
+They are flat ridges -- object 30 sits at `x_psi` +10 to +16 with within-chain sd
+1.8 and the chains are at different places on a slope. The disjoint-95-percent
+test cannot separate a barrier from a slope; this path measurement can, and
+should have been run before that entry was written. **One object of sixty has a
+genuine barrier, not three.**
+
+**Annealing would cross that one and damage the other two.** 11.4 nats needs
+only `T ~ 11.4/ln(100) = 2.5` for about one crossing per hundred draws, so a
+four-rung ladder would do it. But `x_psi_dev ~ uniform(-20, 20)`: the box is the
+only thing bounding those coordinates, so tempering the per-SN likelihood leaves
+the box alone and lets objects 30 and 38 random-walk out towards |x_psi| ~ 20 --
+the region `stan/hier_rot.stan:264-270` records as numerically chaotic, where
+`x_p`'s chi2 plateaus. Annealing flattens, and two of the three problem objects
+are already flat.
+
+**The coupling, which is larger than the barrier.** kc8, 2000 post-warmup draws,
+R-squared of each slow global regressed on the per-object blocks:
+
+```
+                                           d_dev   all 360   max |r| with one coord
+  z_a.1    (R-hat 1.104, worst in the run)  0.793     0.908          0.861
+  b_til.1  (R-hat 1.088)                    0.836     0.895          0.883
+  mu_delta                                  0.496     0.801          0.644
+  mu_x_psi                                  0.129     0.800          0.505
+  b_til.5  (control, mixes well)            0.095     0.281          0.262
+  null R-squared for 360 regressors on 2000 draws is about 0.18
+  top correlation eigenvector: 9.6% of its norm^2 in the 19 globals, 90.4% in the 360 per-object
+```
+
+The worst-mixing coordinate in the run is 86 percent correlated with a single
+per-object coordinate and 79 percent determined by `d_dev` alone. The global
+ridge is the per-SN block seen edge-on.
+
+**Which makes rotation the lever, not temperature.** The coupling is linear, and
+a tilted ridge is equally tilted at every temperature; tempering flattens and
+does not decorrelate. `R` is today 34x34 (`Ka-1 + Kq-1 + Kc + Kpsi` = 7+7+8+12)
+and acts on `w_coef` only, so the whole global-to-per-object correlation that
+carries the slowest direction lies outside what `R` can reach. Widening `R` to
+span `d_dev` beside `d_til` is exact -- a linear reparameterisation preserves the
+posterior -- and attacks the measured 0.79 to 0.84 directly. Not built; to be
+priced from the Hessian at stored draws, not from a sampling comparison, per the
+2026-11-25 entry.
+
+**A note on method.** A straight line between two typical draws in the full
+space measures nothing: in `d` dimensions the midpoint of two independent draws
+is about `d/4` nats closer to the mode whatever the geometry, and the first pass
+here read +51 nats of that shell effect as a high-density corridor between the
+branches. Barrier paths must move few coordinates, and chain means must not be
+used as endpoints -- the `qbar-gfix` chain-1 mean is 47.6 nats below chain 2's,
+which is that chain being 94 percent divergent, not a barrier.
+
+### Reversing the path kills the second anchor: it is one tilted ridge, not branches
+
+The barrier above was measured from one chain's draw only. Profiled from both
+ends -- base = chain A's draw, move object `i`'s `x_psi` to chain B's value, and
+then the reverse -- there is no shared double well anywhere:
+
+```
+  object 14  base ch3 -> ch2's value   dip 11.4 nats
+             base ch2 -> ch3's value   no dip; ch3's value 23.7 nats worse
+  object 38  base ch2 -> ch3's value   no dip; 41.1 nats worse
+             base ch3 -> ch2's value   no dip; 48.1 nats worse
+  object 30  base ch2 -> ch1's value   no dip; 11.5 nats worse
+             base ch1 -> ch2's value   no dip; 21.3 nats worse
+```
+
+Each chain's per-object value is strongly preferred **given that chain's own
+globals**, by 41 and 48 nats in opposite directions for object 38. The
+per-object coordinate is not trapped; it sits at its conditional optimum and is
+carried by the globals. A barrier must appear from both sides; object 14's dip
+appears from one base and not the other, so it is local structure conditional on
+chain 3's globals, not a branch.
+
+**Withdrawn, therefore:** the second-anchor reading of 2026-11-30 (`psi` winding
+past `+3pi/2` giving `cos psi = 0` a second solution, "Observed"). The
+disjoint-interval test that produced it cannot distinguish a branch from a
+conditional optimum that moves with the globals, and the path measurement says
+it is the latter. The 2026-11-25 entry's flag on that degeneracy goes back to
+untested. Also withdrawn: "flat ridges" for objects 30 and 38 from the entry
+above -- nothing here is flat. `x_psi.30` has posterior sd 1.344 against 11.547
+for the uniform box, 0.116 of the prior, 2.3x the 60-object median of 0.586;
+`x_psi.38` is 0.380, BELOW that median.
+
+**The vocabulary, fixed, with the discriminator for each.** A *ridge* is one
+connected high-density region, long in some directions and narrow in others,
+with no density minimum along it: slow but not trapped, cured by rotation or
+metric. A *barrier* is two local maxima with lower density between them, seen
+from either side: needs tempering or enumeration. A *flat direction* has its
+width set by the prior rather than the data. *Conditional dependence* is one
+block's optimum moving when another block moves: cured by a rotation spanning
+both. Anisotropy, on the non-degenerate subspace -- each `sum_to_zero` block
+contributes an exact null direction, and leaving it in gave a spurious 1.9e8:
+
+```
+  14 global coefficients                      148 : 1
+  + d_dev                        (73 free)    167 : 1
+  + d_dev + x_psi_dev           (132 free)    383 : 1
+```
+
+So the whole thing is **one ridge in the joint space at 383:1**, its long axis
+mixing global with per-object coordinates -- the same object as the 0.79 to 0.86
+coupling. The four chains are at different points along that one axis. This
+makes the wider `R` the only one of the three candidate levers that addresses
+what is actually there, and it removes the per-object branch-counting statistic
+proposed for the ladder: crossing counts and anisotropy replace it.
+
+### What to rotate is not `R`: six cross-block directions, and a shear rather than a rotation
+
+`R` is `(Ka-1)+(Kq-1)+Kc+Kpsi` square -- 34 at `Kc = 8` -- and multiplies
+`w_coef` alone (`stan/hier_rot.stan:374`), so every direction it reaches lies
+inside the coefficient block. The comment at line 103, that whitening the
+per-object blocks changes nothing, is true and beside the point: the slow axis
+is the cross term between the blocks, which neither whitening touches.
+
+**The coupling is low rank and survives cross-validation.** Canonical
+correlations between the 14 coefficient coordinates (`z_a`, `b_til`) and each
+per-object block's 59 free directions, fitted on chains {1,2} and evaluated on
+{3,4} and swapped, `kc8-k812-n60` post-warmup:
+
+```
+   block        mode  in-sample  held-out  swapped
+   d_dev          1      0.978     0.975    0.975
+                  2      0.678     0.643    0.611
+   x_s            1      0.949     0.946    0.939
+                  2      0.794     0.677    0.729
+   x_p_dev        1      0.926     0.915    0.909
+                  2      0.783     0.676    0.717
+   x_psi_dev      1      0.609     0.491    0.455    marginal
+   c_dev          1      0.550     0.329    0.266    marginal
+   null, per-object rows permuted: 0.238   (analytic (sqrt p + sqrt q)/sqrt n = 0.26)
+```
+
+Three blocks, one strong direction each and a weaker second: **six directions,
+not 180.** The global side of the leading pair is dominated by `z_a.1` at
+-0.633, then `z_a.5` and `b_til.1` -- the coordinate with the run's worst R-hat,
+1.104. Canonical correlations are biased upward on autocorrelated draws, which
+is why the held-out column is the one quoted; `x_psi_dev` and `c_dev` lose most
+of their leading correlation out of sample and are not candidates.
+
+**The implementation is a shear, and needs no declaration changed.** Rotating
+across the per-object blocks would mean replacing `sum_to_zero_vector` with free
+vectors and rebuilding the constraint and its Jacobian by hand. Instead keep
+every declaration and make the coefficient block a residual:
+
+```stan
+vector[6] u = [dot_product(Ld1, d_dev), dot_product(Ld2, d_dev),
+               dot_product(Ls1, x_s),   dot_product(Ls2, x_s),
+               dot_product(Lp1, x_p_dev), dot_product(Lp2, x_p_dev)]';
+vector[n_a + n_b + n_c + n_d] raw = R * (w_coef + L * u);
+```
+
+`(w_coef, u) -> (raw, u)` is triangular with unit diagonal, so the determinant
+is 1 and the Jacobian constant -- the same argument the line-103 comment makes
+for `R`. The posterior over every derived quantity is unchanged and `w_coef`
+becomes the part of the coefficient block not predictable from the per-object
+coordinates. `w_coef` carries no declared bound, so no box and no sum-to-zero
+constraint is disturbed.
+
+**Expected gain, as conditioning only.** A plane at correlation `rho` has
+condition `(1+rho)/(1-rho)`: 79 at 0.975, 36 at 0.946, 22 at 0.915 -- up to ~79
+in that plane, ~9 in step size. The 2026-11-30 `kc8` entry's caveat stands: the
+curvature instrument predicts `eps` and trajectory length and has a measured
+record of not predicting effective sample size per gradient. Not built.
+
+### `R` is the identity in every run on the ladder, and that is where the prize is
+
+Asked why a constant matrix in the `data` block can help convergence when the
+posterior is invariant under it. It helps because **the sampler is not
+reparameterisation-invariant although the posterior is.** `R` does not act on
+data; it multiplies the parameter vector (`raw = R * w_coef`,
+`stan/hier_rot.stan:374`) and is declared as data only to be constant. The
+metric is `diag_e` (`runs/kc8-k812-n60/chain-1.log`), which rescales coordinates
+but cannot rotate them, so HMC here is invariant under coordinate-wise rescaling
+and not under general linear maps. `R` turns a rotation the metric cannot
+perform into a rescaling it can. Under `dense_e` it would buy nothing.
+
+Condition of the diagonally-preconditioned covariance on `kc8-k812-n60`'s draws,
+and the leapfrog count it implies as `sqrt(cond)`:
+
+```
+  coefficient block alone (34 coords), R = I            cond   294,201   steps ~  542
+  coefficient block alone, R whitens it IN-SAMPLE       cond         1   steps ~    1   <- idealisation, see below
+  joint (34 + d_dev, x_s, x_p_dev, x_psi_dev, c_dev)
+                                          R = I         cond 1,631,870   steps ~ 1277
+  joint, R whitens the coefficients                     cond    39,081   steps ~  198
+  joint, R whitens + each per-object block whitened      cond     1,403   steps ~   38
+```
+
+The posterior over every derived quantity is identical in all five rows.
+
+**Corrected, same day.** Two claims in the paragraph this replaces were wrong.
+(1) The `cond 1 / steps 1` row is **in-sample** whitening, by the sample
+covariance of the very draws then measured; no fixed `R` from a pilot delivers
+it. The figure the line-102 comment already carries is the honest one: 2.4e5 to
+**7.0e3**, steps 485 to 84, **5.8x**. (2) `R = I` in `kc6`, `kc8`, `kc10` and
+`qbar-gfix` is verified in each `data.json`, but it is the documented default --
+line 97 reads "identity unless a preconditioner has been built" -- and this
+change has already been built and run: the 2026-11-25 entry's table has `whiteR`
+realising **1.57x** and line 2351 prices the data-measure variant at **1.8x** on
+the joint `[c,d]` block. So this is a tried change with a realised 1.57 to 1.8x,
+not an unclaimed 6.5x, and the suggestion that it might justify restarting the
+two running rungs is withdrawn. The predicted-6x against realised-1.57x gap is
+the standing caveat itself: conditioning predicts `eps`, not ESS per gradient.
+
+**Withdrawn: the rank-6 cross-block shear of the entry above.** Direct
+measurement gives **1.08x** in steps, not the ~9x projected from
+`(1+rho)/(1-rho)`. That formula prices a plane in isolation; the condition
+number is set by the extreme eigenvalues of the whole space, and removing one
+tilted plane does not move them. The two most constrained directions are 99.2
+and 96.9 percent **inside** the coefficient block, where `R` already reaches, so
+the cross-block coupling was the wrong target. The 1,403 left after every block
+is internally whitened is cross-block and high rank -- 86 of 191 directions
+below eigenvalue 0.1 -- so no low-rank shear reaches it; that part wants a
+supplied dense `metric_file` from a pilot, not `dense_e`'s adaptation of a
+400x400 metric from 500 warmup draws.
+
+The conditioning caveat stands: this predicts `eps` and trajectory length, not
+effective sample size per gradient.
