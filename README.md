@@ -47,6 +47,9 @@ stan/dgsn_functions.stan   the model, once; #included by the programs
 stan/forward.stan          the forward map at fixed parameters (fixed_param)
 stan/checks.stan           closed-form checks of the quadrature and clamps (tests only)
 stan/single_sn.stan        one supernova, six parameters, globals as data
+stan/rot_xgq.stan          the full hierarchical model, centred gauge: the program of record
+stan/hier_rot.stan         the same posterior in the orthogonal gauge, kept for comparison
+scripts/xgq_scale.py       carries a rot_xgq run's metric and draws to a larger sample
 src/dgsn/stan/             constants of the note (data.py); compile-once drivers (run.py)
 src/dgsn/salt/             SALT2 and Hsiao synthesis (tracks.py); the global functions from SALT2 (globals.py)
 src/dgsn/data/             selection and counts (sample.py); the likelihood epoch set (epochs.py)
@@ -129,8 +132,10 @@ a day.
 
 ### Stages 3–5
 
-Not yet implemented: the hierarchy on a few tens of supernovae; the full
-training sample; the grid over truncation orders.
+The hierarchy on sixty supernovae is `stan/rot_xgq.stan`, run as recorded in
+`docs/runs-ledger.md` (entry of 2026-12-03, `xgq-kc8-k812-n60`). The full
+training sample starts from it through `scripts/xgq_scale.py --train`. The grid
+over truncation orders is not yet run.
 
 ## Regenerating the sample counts
 
