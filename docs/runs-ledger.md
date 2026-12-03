@@ -3609,4 +3609,7 @@ Reading: at `Kc = 12` the multimodality is per object and not confined to object
 14. A per-object move would need to find every object's solutions rather
 than use two known starts for one object. Object 30's drift is a separate,
 divergent region at large `x_psi`, and that is a geometry problem, not a
-labelling one.
+labelling one. It is the model's box: at the divergent draws object 30's `x_psi_dev` has median 19.1
+and max 20.0, against the `uniform(-20, 20)` wall on the deviations (median 14.0 at the clean draws).
+`rot_xgq.stan`'s comment that "neither wall has been approached" holds at `Kc = 8` (|x_psi| to 9.6) and
+fails at `Kc = 12`, consistent with the amplitude spread doubling from `Kc` 8 to 12 (2026-12-01).
