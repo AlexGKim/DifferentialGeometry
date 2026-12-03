@@ -9,7 +9,9 @@ Writes into <run>/figs (or --out) and an index.md that lists every figure,
 marks paper candidates, and records the run's headline diagnostics.
 
   A  convergence: traces and rank plots of the globals (A1), R-hat and ESS of
-     every quantity (A2), corner of the globals by chain (A3), and a page per
+     every quantity (A2), the globals by group -- a ChainConsumer corner each for
+     scalars, traversal, turning mean and turning mode, one correlation map of
+     all of them, and per-chain means against the pooled sd (A3) -- and a page per
      focus object (A4) for posteriors with more than one solution;
   B  the shared model: track in the magnitude plane (B5), turning (B6),
      traversal (B7), mean light curves and modes (B8), the CMAGIC view (B9);
@@ -39,6 +41,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from dgsn.viz import run as R, variants as V  # noqa: E402
 from dgsn.viz import diagnostics as A, population as B, objects as C  # noqa: E402
+from dgsn.viz import globals_ as G  # noqa: E402
 from dgsn.viz.style import setup  # noqa: E402
 
 PAPER = {"B5_track", "B6_turning", "B7_traversal", "B8_mean_lightcurves", "B9_cmagic",
@@ -81,7 +84,7 @@ def main():
         dt.to_csv(out / "diagnostics.csv", index=False)
         A.traces(run, v.globals_, out, title=f"{run.path.name}: global quantities")
         A.rhat_ess(run, dt, out)
-        A.corner(run, v.globals_, out)
+        G.all_figures(run, out)
         for i in focus:
             C.focus(run, v, out, i)
         ss = A.sampler_summary(run)
