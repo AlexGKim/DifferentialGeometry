@@ -3542,3 +3542,34 @@ often per gradient, and is the binding quantity. One of four chains (4) spent
 under 1 percent of its draws in the minor mode, so the minor mode's weight
 (xgq 0.145, here 0.087 pooled) is not yet measured to better than a factor of
 two by either run.
+
+### 6. `Kc = 12` (Ψ₁ at the same order as Ψ₀) with `R`: the bulk mixes, object 14 does not
+
+JAX NUTS (`jax/warm_nuts.py`, cloud), `rot_xgq` data with `Kc = 12`, `R` rebuilt
+from the `-Hessian` at the four starts (`z_c` slice now 11 wide), starts = xgq's
+last draws with `z_c` padded by four zeros, Stan-style windowed warmup of 300
+(75 | 25, 50, 100 | 50) from metric `1/diag(-H)`, then 600 draws, one chain per
+core. Two sets: `adapt_delta` 0.8 (600 draws) and 0.9 (190 to 380 draws, cut
+short by a container restart).
+
+| chain (start) | delta 0.8: step, grads/draw, div / 600 | obj 14 `x_psi_dev` | delta 0.9: step, div |
+|---|---|---|---|
+| 1 | 0.0110, 520, 10 | ~2.8, 2 switches | 0.0106, 3 / 200 |
+| 2 | 0.0106, 523, 6 | **~5.6, never left** | 0.0058, 91 / 340 (88 in the first 100), ~5.7, never left |
+| 3 | 0.0105, 527, 14 | ~2.8, 2 switches | 0.0120, 5 / 190 |
+| 4 | 0.0121, 149, **575** | ~3.6, 63 switches while divergent | 0.0092, 6 / 380 |
+
+Chains 1 to 3 at delta 0.8, everything but object 14: `lp__` ESS 357 per 1e6
+gradients (xgq at `Kc = 8`: 50), `b_0` 258, `c_bar` 153, `mu_delta` 59; max
+R-hat excluding object 14 is 1.10 (`d_dev.10`), 1.66 on object 14's
+`x_psi_dev`. Object 14's minor solution (lp about 2 nats below) is close to
+absorbing at `Kc = 12`, where at `Kc = 8` the chains crossed 2 to 18 times each,
+and the divergences sit with it: chain 2 diverges in its first 100 draws at both
+deltas, and chain 4 at delta 0.8 failed in the same way as `hier_rot` chain 1
+(step adapted on a divergent signal, short trees). The stiffest direction at
+`Kc = 12` (scaled lmax 6e3 to 1e4) mixes one `b_til` eigen-coordinate with one
+`c_dev` coordinate, so it falls outside `R`'s blocks.
+
+Reading: with `R` the cost of `Kc = 12` is no longer the bulk geometry. It is one
+object's two-solution structure, which needs a move between the modes (or a
+measured mode weight), not a longer run.
