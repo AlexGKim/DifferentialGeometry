@@ -20,7 +20,10 @@ Per copy (one training draw of the globals):
 
 Reported: the median over copies of sigma-hat and of its Fisher error, and the
 spread of sigma-hat over copies (what the globals' uncertainty does), for each
-v_pec in --vpec.
+v_pec in --vpec; once raw, and once standardised on this model's colour c
+(M_i - beta c_i, beta fitted with M0 and sigma, the errors carrying
+beta^2 var c - 2 beta cov(M, c) from each copy's draws).  The catalogue's
+SALT2 parameters never enter.
 
 R_g.  Schlafly & Finkbeiner (2011) coefficients are A_b / E(B-V)_SFD on the raw
 SFD map: F99 at R_V = 3.1 on a 7000 K source, times 0.86.  The same synthesis
@@ -109,20 +112,33 @@ def object_mag(run, i, rows, p0):
     return np.array([np.interp(p0[k], p, o["mag_g"][k]) for k in range(len(rows))])
 
 
-def ml_sigma(M, e2):
-    """ML (M0, sigma) of N(M | M0, sigma^2 + e2); Fisher error on sigma."""
+def ml_sigma(M, vM, spv2, c=None, vc=None, cMc=None):
+    """ML of N(M - beta c | M0, sigma^2 + e^2), e^2 = vM + beta^2 vc - 2 beta cMc + spv2;
+    beta = 0 when c is None.  Returns M0, sigma, the error on sigma from the
+    numerical Hessian of the negative log likelihood, and beta."""
+    std = c is not None
+
     def nll(t):
+        b = t[2] if std else 0.0
+        e2 = vM + spv2 + ((b * b * vc - 2 * b * cMc) if std else 0.0)
         V = np.exp(2 * t[1]) + e2
-        return 0.5 * np.sum((M - t[0]) ** 2 / V + np.log(V))
-    t0 = np.array([np.mean(M), np.log(max(np.std(M), 0.02))])
-    r = minimize(nll, t0, method="Nelder-Mead", options=dict(xatol=1e-7, fatol=1e-9, maxiter=4000))
-    M0, sig = r.x[0], np.exp(r.x[1])
-    V = sig ** 2 + e2
-    I_ss = np.sum(2 * sig ** 2 / V ** 2)               # Fisher information for sigma
-    I_mm = np.sum(1 / V)
-    I_ms = np.sum(0.0 * V)
-    cov = np.linalg.inv([[I_mm, I_ms], [I_ms, I_ss]])
-    return M0, sig, float(np.sqrt(cov[1, 1]))
+        r = M - t[0] - (b * c if std else 0.0)
+        return 0.5 * np.sum(r ** 2 / V + np.log(V))
+    t0 = [np.mean(M), np.log(max(np.std(M), 0.02))] + ([1.0] if std else [])
+    r = minimize(nll, np.array(t0), method="Nelder-Mead",
+                 options=dict(xatol=1e-8, fatol=1e-10, maxiter=20000))
+    x = r.x
+    h = 1e-4
+    n = len(x)
+    H = np.zeros((n, n))
+    for i in range(n):
+        for j in range(n):
+            ei, ej = np.eye(n)[i] * h, np.eye(n)[j] * h
+            H[i, j] = (nll(x + ei + ej) - nll(x + ei - ej) - nll(x - ei + ej)
+                       + nll(x - ei - ej)) / (4 * h * h)
+    cov = np.linalg.inv(H)
+    sig = np.exp(x[1])
+    return x[0], sig, float(sig * np.sqrt(cov[1, 1])), (x[2] if std else 0.0)
 
 
 def main():
@@ -173,30 +189,35 @@ def main():
     m = np.full((len(keep), len(rows)), np.nan)
     for r, i in enumerate(keep):
         m[r] = object_mag(run, i, rows, p0)
+    col = np.array([run.draws[f"colr.{i}"].to_numpy()[rows] for i in keep])
     zz = np.array([tab.loc[names[i - 1], "redshift"] for i in keep])
     ebv = np.array([tab.loc[names[i - 1], "mwebv"] for i in keep])
     mu = cosmo.distmod(zz).value
     M = m - mu[:, None] - Rg * ebv[:, None]
 
+    nc = cid.max() + 1
     per = pd.DataFrame(dict(name=[names[i - 1] for i in keep], z=zz, mwebv=ebv, mu=mu,
-                            m_g=np.nanmean(m, 1), M_g=np.nanmean(M, 1),
+                            m_g=np.nanmean(m, 1), M_g=np.nanmean(M, 1), colr=col.mean(1),
                             sd_within=np.nanmean([np.nanstd(M[:, cid == j], 1)
-                                                  for j in range(cid.max() + 1)], 0),
+                                                  for j in range(nc)], 0),
                             sd_total=np.nanstd(M, 1)))
     per.to_csv(out / "per_object.csv", index=False)
     res = []
-    for vp in args.vpec:
-        spv = 5 / np.log(10) * vp / (C_KMS * zz)
-        sig = []
-        for j in range(cid.max() + 1):
-            Mj = M[:, cid == j]
-            M0, s, es = ml_sigma(Mj.mean(1), Mj.var(1) + spv ** 2)
-            sig.append((M0, s, es))
-        sig = np.array(sig)
-        res.append(dict(v_pec=vp, n_obj=len(keep), n_copies=len(sig),
-                        sigma_int=np.median(sig[:, 1]), sigma_err_stat=np.median(sig[:, 2]),
-                        sigma_spread_globals=np.std(sig[:, 1]), M0=np.median(sig[:, 0]),
-                        raw_sd=np.std(per.M_g), median_s_pv=np.median(spv)))
+    for std in (False, True):
+        for vp in args.vpec:
+            spv2 = (5 / np.log(10) * vp / (C_KMS * zz)) ** 2
+            sig = []
+            for j in range(nc):
+                Mj, cj = M[:, cid == j], col[:, cid == j]
+                cMc = ((Mj - Mj.mean(1, keepdims=True)) * (cj - cj.mean(1, keepdims=True))).mean(1)
+                sig.append(ml_sigma(Mj.mean(1), Mj.var(1), spv2,
+                                    *((cj.mean(1), cj.var(1), cMc) if std else ())))
+            sig = np.array(sig)
+            res.append(dict(standardised="colour" if std else "none", v_pec=vp, n_obj=len(keep),
+                            n_copies=len(sig), sigma_int=np.median(sig[:, 1]),
+                            sigma_err_stat=np.median(sig[:, 2]),
+                            sigma_spread_globals=np.std(sig[:, 1]), M0=np.median(sig[:, 0]),
+                            beta=np.median(sig[:, 3]), median_s_pv=np.median(np.sqrt(spv2))))
     res = pd.DataFrame(res)
     res.to_csv(out / "sigma_int.csv", index=False)
     meta = dict(p0_median=float(np.nanmedian(z0)), p0_16=float(np.nanpercentile(z0, 16)),
