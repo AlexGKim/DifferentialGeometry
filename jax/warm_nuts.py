@@ -13,7 +13,14 @@ ap.add_argument('--max-depth', type=int, default=12); ap.add_argument('--seed', 
 ap.add_argument('--out', required=True); ap.add_argument('--delta', type=float, default=0.8); ap.add_argument('--modejump', default=None); ap.add_argument('--jumpall', default=None); ap.add_argument('--jump-every', type=int, default=2); ap.add_argument('--adapt-from', default=None)
 A = ap.parse_args(); os.makedirs(A.out, exist_ok=True)
 TD = build(json.load(open(A.data))); logp, constrain, dim = make_logp(TD)
-x = jnp.asarray(unconstrain(TD, json.load(open(A.init))))
+PREV = None
+if os.path.exists(f'{A.out}/draws.csv') and not A.warmup:      # resume after a restart
+    from dgsn_jax import csv_draw
+    PREV = pd.read_csv(f'{A.out}/draws.csv'); p0 = csv_draw(PREV.iloc[-1])
+    for b in ['c_dev', 'x_s', 'x_p_dev', 'x_psi_dev', 'd_dev']: p0[b] = p0[b] - p0[b].mean()
+    x = jnp.asarray(unconstrain(TD, p0)); A.seed += 1000 + len(PREV)
+else:
+    x = jnp.asarray(unconstrain(TD, json.load(open(A.init))))
 h = -np.diag(np.asarray(jax.jit(jax.hessian(logp))(x)))
 imm = jnp.asarray(np.where(h > 0, 1 / np.maximum(h, 1e-12), 1.0).clip(1e-10, 10.0))
 MV = None
@@ -65,8 +72,8 @@ if A.adapt_from and not A.warmup:
 pd.DataFrame(rows, columns=['it', 'lp__', 'acc', 'nleap', 'div', 'eps']).to_csv(f'{A.out}/warmup.csv', index=False)
 json.dump({'stepsize': eps, 'inv_metric': np.asarray(imm).tolist()}, open(f'{A.out}/adapt.json', 'w'))
 print(f'warmup done {time.time()-t0:.0f}s eps {eps:.4g}', flush=True)
-names = None; out = []; t1 = time.time(); E = jnp.asarray(eps)
-for it in range(A.draws):
+names = None; out = [] if PREV is None else PREV.values.tolist(); t1 = time.time(); E = jnp.asarray(eps)
+for it in range(len(out), A.draws):
     acc, nl, dv = run(it, E, imm)
     cons = constrain(st.position)[0]
     if names is None:
