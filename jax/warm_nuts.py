@@ -1,0 +1,58 @@
+"""One NUTS chain, Stan-style windowed warmup done in a Python loop (no scan; bounded memory).
+init metric = 1/diag(-Hessian) at the start; windows 75 | 25,50,100,... | 50."""
+import argparse, json, os, sys, time
+import numpy as np, pandas as pd, jax, jax.numpy as jnp
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from dgsn_jax import build, make_logp, unconstrain
+import blackjax
+from blackjax.adaptation.step_size import dual_averaging_adaptation
+ap = argparse.ArgumentParser()
+ap.add_argument('--data', required=True); ap.add_argument('--init', required=True)
+ap.add_argument('--warmup', type=int, default=300); ap.add_argument('--draws', type=int, default=600)
+ap.add_argument('--max-depth', type=int, default=12); ap.add_argument('--seed', type=int, default=1)
+ap.add_argument('--out', required=True); ap.add_argument('--delta', type=float, default=0.8)
+A = ap.parse_args(); os.makedirs(A.out, exist_ok=True)
+TD = build(json.load(open(A.data))); logp, constrain, dim = make_logp(TD)
+x = jnp.asarray(unconstrain(TD, json.load(open(A.init))))
+h = -np.diag(np.asarray(jax.jit(jax.hessian(logp))(x)))
+imm = jnp.asarray(np.where(h > 0, 1 / np.maximum(h, 1e-12), 1.0).clip(1e-10, 10.0))
+step = jax.jit(lambda k, st, e, m: blackjax.nuts(logp, e, m, max_num_doublings=A.max_depth).step(k, st))
+st = blackjax.nuts.init(x, logp); key = jax.random.PRNGKey(A.seed)
+da_init, da_up, da_fin = dual_averaging_adaptation(A.delta)
+# schedule
+ib, tb, w = 75, 50, 25; ends = []; s = ib
+while s + w + tb <= A.warmup:
+    nw = w if s + 3 * w + tb <= A.warmup else A.warmup - tb - s
+    ends.append(s + nw); s += nw; w *= 2
+eps = 1e-3; da = da_init(eps); win = []; t0 = time.time(); rows = []
+def run(it, e, m):
+    global st, key
+    key, sk = jax.random.split(key); st, info = step(sk, st, e, m)
+    return float(info.acceptance_rate), int(info.num_integration_steps), bool(info.is_divergent)
+for it in range(A.warmup):
+    acc, nl, dv = run(it, jnp.asarray(eps), imm)
+    da = da_up(da, acc); eps = float(np.exp(da.log_step_size))
+    if it >= ib and it < A.warmup - tb: win.append(np.asarray(st.position))
+    if it + 1 in ends:
+        W = np.array(win); n = len(W); v = W.var(0, ddof=1)
+        imm = jnp.asarray((n / (n + 5.0)) * v + 1e-3 * (5.0 / (n + 5.0))); win = []
+        da = da_init(eps)
+    rows.append([it + 1, float(st.logdensity), acc, nl, dv, eps])
+    if (it + 1) % 10 == 0:
+        print(f'warm {it+1}: {time.time()-t0:.0f}s eps {eps:.4g} leap {nl} div {int(dv)}', flush=True)
+eps = float(np.exp(da_fin(da) if not hasattr(da, 'log_step_size_avg') else da.log_step_size_avg))
+pd.DataFrame(rows, columns=['it', 'lp__', 'acc', 'nleap', 'div', 'eps']).to_csv(f'{A.out}/warmup.csv', index=False)
+json.dump({'stepsize': eps, 'inv_metric': np.asarray(imm).tolist()}, open(f'{A.out}/adapt.json', 'w'))
+print(f'warmup done {time.time()-t0:.0f}s eps {eps:.4g}', flush=True)
+names = None; out = []; t1 = time.time(); E = jnp.asarray(eps)
+for it in range(A.draws):
+    acc, nl, dv = run(it, E, imm)
+    cons = constrain(st.position)[0]
+    if names is None:
+        names = []
+        for k, v in cons.items():
+            v = np.atleast_1d(np.asarray(v)); names += [k] if v.size == 1 and k in ('c_bar', 'b_0', 'mu_delta') else [f'{k}.{i+1}' for i in range(v.size)]
+    out.append([it + 1, float(st.logdensity), acc, nl, float(dv)] + list(np.concatenate([np.atleast_1d(np.asarray(v)).ravel() for v in cons.values()])))
+    if (it + 1) % 10 == 0 or it + 1 == A.draws:
+        pd.DataFrame(out, columns=['draw', 'lp__', 'accept_stat__', 'n_leapfrog__', 'divergent__'] + names).to_csv(f'{A.out}/draws.csv', index=False)
+        print(f'draw {it+1}: {time.time()-t1:.0f}s leap {nl} div {int(sum(r[4] for r in out))}', flush=True)
