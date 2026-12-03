@@ -3401,3 +3401,113 @@ Decision (Alex, 2026-12-02/03): promoted on "clearly beats `hier_rot`" with the
 along the traversal mode is searched for. The warm start for a larger sample is
 `scripts/xgq_scale.py` (`38f5003`), gated to 1e-11 in per-object ll at 120 and
 442 objects.
+
+## 2026-12-03 — speed and convergence of `rot_xgq` without changing the model: a 2.25x cheaper gradient, and a rotation `R` worth 13 to 21x in ESS per gradient
+
+All measured against `runs/xgq-kc8-k812-n60` (2000 sampling draws, 7.52M
+gradients). ESS is rank-normalised split bulk ESS (Vehtari et al. 2021), and it
+reproduces that entry's xgq figures: `lp__`, `mu_delta` and `x_p_bar` read 50, 15
+and 22 per 1e6 gradients against 50, 14 and 22.
+
+### 1. Vectorised forward map: same density, 2.25x cheaper gradient
+
+`partial_sum_floor_rot_fast` (`stan/dgsn_functions.stan`) is the scalar path
+with the Legendre series summed by Clenshaw over all of an object's quadrature
+nodes at once, and `T pc` formed once per object instead of an 11 x 11 product
+at each of `J` nodes per epoch. `rot_xgq`'s model block now calls it; generated
+quantities keep the scalar path.
+
+| gate | result |
+|---|---|
+| `scripts/check_fast_forward.py`, CmdStan `log_prob`, 6 draws | max \|d lp\| 7.3e-12, relative gradient 5.6e-13 |
+| two NUTS transitions, same init, seed, metric, step | identical `lp__`: -31419.496, -31416.862 |
+
+CmdStan 2.39, `STAN_THREADS`, 4095-leapfrog transitions, 4-core 2.3 GHz Xeon:
+63.7 ms per gradient scalar, **28.3 vectorised**, 7.3 vectorised at 4 threads.
+
+### 2. The step size is set by one fixed direction, and `R` removes it
+
+The `-Hessian` of `lp` at 24 xgq draws (JAX, below), in posterior-sd units:
+
+```
+  top eigenvalue        3.9e5 +- 3%      direction d_til.1 +0.70, d_til.3 +0.67 (98.9% d_til)
+  |cos| between draws   >= 0.997 over all 24
+  second               1e4 to 6e4         z_c.1 + z_c.3, direction NOT stable (|cos| down to 0.07)
+  softest (> 0)        3e-3 to 7e-2       x_p_dev, x_s, x_psi_dev, d_dev: the traversal mode
+```
+
+`eps ~ 1/sqrt(lmax)` is 1.6e-3, and xgq adapted 1.4e-3 to 1.9e-3. Under the
+centred gauge, unlike the 2026-11-23 measurement at `hier_full`, the stiff
+direction is fixed, so a constant rotation reaches it. `R` (data that `rot_xgq`
+already reads, `R = I` in every run so far) is set block-diagonal from the
+eigenvectors of the mean `-Hessian` in each of the four slices `z_a`, `b_til`,
+`z_c`, `d_til`: orthogonal, constant Jacobian, same posterior.
+`scripts/xgq_rotation.py` builds it from a run's draws, or with `--at` from a
+directory's starts (stage 4: `xgq_scale.py`'s output); from xgq's kc8-mapped
+start it finds the same two stiff directions to |cos| 0.998 and 0.985.
+
+Screen (largest eigenvalue, posterior-sd units, median of 24 draws): `R = I`
+3.97e5; eig of `d_til` only 2.25e4; `d_til` and `z_c` 7.35e3; all four slices
+4.89e3 (max 5.05e3); whole 34-block 4.09e3; whitening by the coefficient
+posterior covariance 5.52e3.
+
+**Why the 2026-11-23 probes saw nothing.** Every probe in that entry ran with the
+step size held at the value adapted under the old metric (1.19e-3). A metric or
+rotation that removes the stiff direction pays off only through a larger step,
+which those probes did not allow.
+
+**Sampled.** Metric = variance of xgq's draws in the rotated coordinates, step
+fixed; a scan from xgq's last draw gave accept 0.99 / 0.99 / 0.92 / 0.78 at
+0.003 / 0.006 / 0.012 / 0.024 with 2047 / 1023 / 511 / 255 leapfrogs. Two runs at
+step 0.018:
+
+| | xgq | CmdStan, `R` | JAX, `R` |
+|---|---|---|---|
+| draws per chain | 489 | 116 to 150 | 600 |
+| gradients per draw | 3845 | 323 | 297 |
+| divergences | 0 | 0 | 0 |
+| max R-hat, 365 constrained parameters | 1.064 | 1.188 | **1.042** (0 > 1.05) |
+| min ESS | 69 | 15 | 93 |
+| ESS / 1e6 grad: `mu_delta` | 16 | — | **208** |
+| `a.1` (\|a.1\|) | 12 | — | 218 |
+| `d_dev.6` / `.10` / `.12` | 9 / 10 / 11 | — | 189 / 187 / 168 |
+| `b_0` | 60 | — | 522 |
+| `lp__` | 50 | — | 512 |
+| worst quantity | `d_dev.6` | `d_dev.12` | `x_psi_dev.14` (bimodal) |
+
+JAX means of those quantities sit within 0.09 xgq posterior sd of xgq's. The
+CmdStan arm was stopped short to free cores; its gains read 9 to 29x on the
+same quantities at 116 draws, R-hat not yet settled. Neither arm used Stan's own
+adaptation: `runs/xgq-R-k812-n60` (Mac, 500 + 500, adaptation on, from xgq's
+last draws, metric initialised as above) is the run that tests that.
+
+**What is left.** Object 14's two solutions (`x_psi_dev` near +2.8 and +8.0
+here) are now the slowest quantity. A Metropolis move translating that object's
+six parameters by the mean offset between its modes was accepted 1 time in 2400:
+the modes differ in shape as well as place, so a fixed translation lands off the
+typical set. Not pursued.
+
+### 3. The Grassmannian, in the centred gauge: one chart left, worth about 1.4x
+
+Under `<x> = 0`, `Psi_0` and `q_0` are free vectors, so what `rot_grass` fixed in
+the orthogonal gauge (projection, a frame dragged by its partner) is already
+absent. What remains is each mode's direction, a point of projective space,
+which `rot_xgq` reaches by normalising a std_normal vector whose radius spans
+1.4 to 3.9 (5 to 95 percent) and scales the angular curvature by 1/r^2.
+`stan/rot_xgq_chart.stan` samples the direction on a gnomonic chart about the
+posterior mean direction, density `(1 + |y|^2)^(-n/2)`, the same law: lp
+differs from `rot_xgq`'s by exactly the two restated prior terms (to 1e-11 at 16
+mapped draws), and the `(c, x) -> (-c, -x)` mirror is gone. Hessian screen:
+lmax unchanged (3.89e5 against 3.9e5), median sqrt(cond) 5793 to 4165, about
+1.4x. Recorded, not recommended over `R`; the two compose.
+
+### 4. A JAX port, for GPUs and for samplers Stan does not offer
+
+`rot_xgq`'s transformed data, constraints, model block and forward map in JAX
+(on the speed branch under `jax/`): lp agrees with Stan to 1e-11 and the gradient
+to 1e-12 at stored draws, and BlackJAX NUTS from xgq's last draws with xgq's
+metric and step reproduces its posterior (all 394 unconstrained means within
+0.18 posterior sd at about 85 draws per chain). On one CPU core a gradient costs
+4.6 to 6.6 ms against the vectorised Stan's 28.3; with `R`, a 600-draw chain
+takes 12 minutes on one core. Chains vmap, which is the route to many chains on
+a GPU; not yet measured on one.
