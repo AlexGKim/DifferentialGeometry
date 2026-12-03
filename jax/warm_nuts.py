@@ -10,7 +10,7 @@ ap = argparse.ArgumentParser()
 ap.add_argument('--data', required=True); ap.add_argument('--init', required=True)
 ap.add_argument('--warmup', type=int, default=300); ap.add_argument('--draws', type=int, default=600)
 ap.add_argument('--max-depth', type=int, default=12); ap.add_argument('--seed', type=int, default=1)
-ap.add_argument('--out', required=True); ap.add_argument('--delta', type=float, default=0.8); ap.add_argument('--modejump', default=None)
+ap.add_argument('--out', required=True); ap.add_argument('--delta', type=float, default=0.8); ap.add_argument('--modejump', default=None); ap.add_argument('--jumpall', default=None); ap.add_argument('--jump-every', type=int, default=2)
 A = ap.parse_args(); os.makedirs(A.out, exist_ok=True)
 TD = build(json.load(open(A.data))); logp, constrain, dim = make_logp(TD)
 x = jnp.asarray(unconstrain(TD, json.load(open(A.init))))
@@ -22,6 +22,11 @@ if A.modejump:
     from mj_setup import offs_names
     MJ = json.load(open(A.modejump)); MV = build_move(logp, make_G(offs_names(TD), TD['N_sn'], MJ['j']), MJ['tA0'], MJ['tB0'])
 nacc = [0, 0]
+SW = None
+if A.jumpall:
+    from modejump_all import make_sweep
+    from mj_setup import offs_names
+    SW, _ = make_sweep(TD, logp, constrain, offs_names(TD), np.load(A.jumpall), offs=(-5., 0., 5.), newton=12)
 step = jax.jit(lambda k, st, e, m: blackjax.nuts(logp, e, m, max_num_doublings=A.max_depth).step(k, st))
 st = blackjax.nuts.init(x, logp); key = jax.random.PRNGKey(A.seed)
 da_init, da_up, da_fin = dual_averaging_adaptation(A.delta)
@@ -38,6 +43,10 @@ def run(it, e, m):
         key, sk = jax.random.split(key); xn, ln, ac, pa = MV(sk, st.position, st.logdensity)
         nacc[0] += int(ac); nacc[1] += 1
         if bool(ac): st = blackjax.nuts.init(xn, logp)
+    if SW is not None and it % A.jump_every == 0:
+        key, sk = jax.random.split(key); xn, ln, ac = SW(sk, st.position, st.logdensity)
+        nacc[0] += int(ac.sum()); nacc[1] += len(ac)
+        if ac.any(): st = blackjax.nuts.init(xn, logp)
     return float(info.acceptance_rate), int(info.num_integration_steps), bool(info.is_divergent)
 for it in range(A.warmup):
     acc, nl, dv = run(it, jnp.asarray(eps), imm)
