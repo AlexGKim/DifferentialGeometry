@@ -3534,7 +3534,7 @@ its 489 clean draws per chain:
 | object 14, `x_psi` ESS / 1e6 grad | 14.8 | 96.2 |
 
 Same R-hat as xgq for 13 percent of the gradients. Wall time per chain was 3.5
-to 3.7 h (warmup 2.1 h) on shared cores, against about a day for xgq.
+to 3.7 h (warmup 2.1 h) on shared cores, against 38 to 40 h for xgq (scalar map, also on shared cores).
 Stan's windows adapt a step 15 percent smaller than the
 hand-set 0.018 of section 2, which accounts for 502 against 297 gradients
 per draw. Object 14 crosses between its two modes about four times as
