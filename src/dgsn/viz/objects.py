@@ -20,6 +20,11 @@ from .style import save, BAND, BAND_NAME, INK, MUTED, MODE_LO, MODE_HI, chain_co
 
 P_GRID = np.linspace(-20, 45, 131)
 
+# Typeset names of per-object quantities and of the catalogue's SALT2 ones.
+TEX = {"x_s_tot": r"$x_s$", "x_p_rel": r"$x_p$", "x_psi_rel": r"$x_\psi$",
+       "colr": r"$c$ (this model)", "delta_t": r"$\Delta t$ [d]", "m_peak": r"$m_{\rm peak}$",
+       "x1": r"$x_1$", "c": r"$c$"}
+
 
 def model_flux(run: Run, v, i: int, rows) -> dict:
     """Model flux of object i at each draw on an observed-frame grid."""
@@ -273,9 +278,9 @@ def params(tab: pd.DataFrame, out, stems=("x_s_tot", "x_p_rel", "x_psi_rel", "co
                 a.plot(tab[xs][bad], tab[ys][bad], "o", ms=5, mfc="none", color=MODE_HI)
             a.tick_params(labelsize=6)
             if i == n - 1:
-                a.set_xlabel(stems[j], fontsize=8)
+                a.set_xlabel(TEX.get(stems[j], stems[j]), fontsize=8)
             if j == 0 and i > 0:
-                a.set_ylabel(stems[i], fontsize=8)
+                a.set_ylabel(TEX.get(stems[i], stems[i]), fontsize=8)
     fig.suptitle("Per-object parameters: median and 16-84% (orange ring: R-hat > 1.05)",
                  fontsize=9)
     fig.tight_layout()
@@ -294,8 +299,8 @@ def salt_compare(tab: pd.DataFrame, salt: pd.DataFrame, out):
                    fmt="o", ms=3, lw=0.6, color=INK, alpha=0.75)
         rho = np.corrcoef(t[sx], t[my])[0, 1]
         a.set_title(f"Pearson r = {rho:+.2f}  (n = {len(t)})", fontsize=8)
-        a.set_xlabel(f"SALT2 {sx} (catalogue)")
-        a.set_ylabel(my)
+        a.set_xlabel(f"SALT2 {TEX[sx]} (catalogue)")
+        a.set_ylabel(TEX.get(my, my))
     fig.suptitle("Downstream only: catalogue SALT2 parameters never enter the fit",
                  fontsize=8, color=MUTED)
     fig.tight_layout()
@@ -312,7 +317,7 @@ def width_vs_coverage(tab: pd.DataFrame, out):
             a.annotate(str(int(r.obj)), (r.n_peak, r.w), fontsize=7, xytext=(3, 2),
                        textcoords="offset points")
         a.set_xlabel("epochs with -10 < p < +15 d")
-        a.set_ylabel(f"half 68% width of {s}")
+        a.set_ylabel(f"half 68% width of {TEX.get(s, s)}")
     sm = plt.cm.ScalarMappable(cmap="viridis",
                                norm=plt.Normalize(np.minimum(tab.n_g, tab.n_r).min(),
                                                   np.minimum(tab.n_g, tab.n_r).max()))
