@@ -3330,3 +3330,74 @@ supplied dense `metric_file` from a pilot, not `dense_e`'s adaptation of a
 
 The conditioning caveat stands: this predicts `eps` and trajectory length, not
 effective sample size per gradient.
+
+---
+
+## 2026-12-03 — xgq-kc8-k812-n60: the centred gauge on both pairs, finished
+
+`runs/xgq-kc8-k812-n60`, launched 2026-12-01, finished 2026-12-03 10:29 UTC.
+**`stan/rot_xgq.stan` is the program of record from this entry on**; `hier_rot`
+stays in `stan/` as the comparison it was measured against.
+
+### Inputs
+
+| | |
+|---|---|
+| commit | `32b40f5` — `stan/rot_xgq.stan`, `scripts/xgq_inits.py` |
+| program | `stan/rot_xgq.stan` — `hier_rot` with Eq. (gauge)'s two orthogonality conditions replaced by `sum x_p = 0` and `sum x_psi = 0`; `mu_x_p`, `mu_x_psi` deleted |
+| data | `kc8-k812-n60/data.json` copied unchanged: 60 objects, 3682 epochs, `Kpsi = 12`, `Kq = 8`, `Ka = Kc = 8`, `qbar_on = 1`, `R = I` |
+| inits | `kc8`'s four, mapped by `b_til = b + mu_x_p a`, `d_til = (d_0, d) + mu_x_psi (c_0, c)` |
+| gate | per-object `ll_sn` equal to 1e-8 and `log_prob` (jacobian=0) differing from `hier_rot`'s by exactly `2 * 0.5 log(2 pi)`, all four chains, before launch |
+| command | `./stan/rot_xgq sample num_samples=500 num_warmup=500 save_warmup=1 adapt delta=0.8 algorithm=hmc engine=nuts max_depth=12 id=$c random seed=1 ...` |
+
+Same posterior as `kc8` in other coordinates: the forward map is bit-identical
+at corresponding points, 398 unconstrained coordinates against 400.
+
+### Result, 500 sampling draws per chain, same estimator on both
+
+| | xgq | kc8 (`hier_rot`) |
+|---|---|---|
+| max split R-hat, 44 globals | 1.064 | 1.111 |
+| globals above 1.01 / 1.05 / 1.1 | 24 / 2 / 0 | 30 / 7 / 1 |
+| min / median bulk ESS | 78 / 410 | 27 / 285 |
+| max R-hat, per-object `x_psi_rel` | 1.027 | 1.034 |
+| max chain separation z / min median crossings | 0.64 / 78 | 0.74 / 66 |
+| sampling divergences | 0 | 3 |
+| gradients | 7.70M | 8.18M |
+| ESS per 1e6 gradients: `lp__`, summed ll, `d_0` | 50, 48, 64 | 43, 43, 46 |
+| ESS per 1e6 gradients: `mu_delta`, `x_p_bar`, `x_psi_bar` | 14, 22, 59 | 13, 20, 32 |
+
+`kappa0`, `d` and `x_psi` are not compared: they are defined about a different
+reference curve in the two gauges.
+
+**Verdict.** One solution, converged in the bulk (`lp__` and summed ll R-hat
+1.007; second-half ll of the four chains within 3.3 of each other against a
+within-chain sd of about 17). It misses R-hat <= 1.01 on 24 of 44 globals; the
+worst are the traversal departure shape and its partners, `a_rel.4` 1.064,
+`a_rel.1` 1.056, `a_rel.3` 1.045, `mu_delta` 1.043, `b.1` 1.038. Better than
+`hier_rot` on every measure, but by 1.1x per gradient only on the slowest
+directions; the clear gains are `x_psi_bar` 1.8x, `d_0` 1.4x and no divergences.
+Centring removed the copy of the departure-shape wobble into the mean functions;
+it did not speed the departure shapes themselves. Chain 3 sat at the 4095 cap on
+100 percent of its sampling draws and chain 1 on 96, against 74 to 82 for 2 and 4,
+so the trajectory this direction wants is still unmeasured.
+
+**Not burn-in.** Dropping the first 50, 100, 200 sampling draws raises the max
+R-hat, 1.062 -> 1.088 -> 1.097 -> 1.103 at 476 draws (`kc8` does the same), and
+quarter-by-quarter summed ll shows no approach from below in any chain. The
+visible drifts are late excursions along the slow direction (chain 2's
+`mu_delta` 0.94 -> 0.69 in the last quarter).
+
+**One bimodal object.** Of 360 per-object quantities only `x_psi` of
+ZTF19acjtkha (object 14) is bimodal: x_psi about -2.6 (70 to 93 percent of draws)
+and -7.7 with `delta_t` 0.9 against 1.2 d, the minor mode 2 nats better in ll.
+Its g light curve has no epoch between +18.5 and +35 d. `kc8` shows the same
+split; every chain visits both modes, switching 3 to 8 times, so the minor mode's
+weight (0.07 to 0.30 by chain) is poorly measured. A posterior feature, not a
+sampler defect; watch for more such objects at the full training set.
+
+Decision (Alex, 2026-12-02/03): promoted on "clearly beats `hier_rot`" with the
+1.01 bar carried to the full training set; stage 4 held while sampler efficiency
+along the traversal mode is searched for. The warm start for a larger sample is
+`scripts/xgq_scale.py` (`38f5003`), gated to 1e-11 in per-object ll at 120 and
+442 objects.

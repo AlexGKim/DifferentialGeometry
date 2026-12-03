@@ -235,13 +235,17 @@ and every $\shapeturn$ grew to compensate --- a direction the gauge was meant to
 removed --- the gauge conditions are
 \begin{equation}
   \qmean{q_{1}} = 0, \quad \langle q_{1},q_{1}\rangle = 1, \quad
-  \qmean{q_{0}} = 0, \quad \langle q_{0},q_{1}\rangle = 0;
+  \qmean{q_{0}} = 0, \quad \sum_{n} x_{p,n} = 0;
   \qquad
   \langle \turnone,\turnone\rangle = 1, \quad
-  \langle \turnzero,\turnone\rangle = 0 ,
+  \sum_{n} x_{\psi,n} = 0 ,
   \label{eq:gauge}
 \end{equation}
-four conditions for four freedoms and two for two. The turning pair is anchored at the
+four conditions for four freedoms and two for two. The amplitude conditions make
+$q_{0}$ and $\turnzero$ the sample-average supernova, which is what they are said to be
+below. They replace $\langle q_{0},q_{1}\rangle = 0$ and $\langle \turnzero,\turnone\rangle = 0$,
+which every fit before 2026-12-01 used; the two are coordinates on one posterior, and
+Appendix~\ref{app:orthgauge} records the earlier form and why it mixed worse. The turning pair is anchored at the
 origin; the traversal pair is anchored at the mean the epochs impose,
 \begin{equation}
   \qmean{f} = \frac{1}{N}\sum_{i}
@@ -325,17 +329,16 @@ identically. Writing
   q_{0} = \sum_{k \geq 1} b_{k}\bigl[P_{k}(v) - P_{k}(0)\bigr],
   \label{eq:basisq}
 \end{equation}
-the conditions of \eqref{eq:gauge} on this pair are
-$\mathbf{a}^{\top}G_{v}\mathbf{a} = 1$ and $\mathbf{b}^{\top}G_{v}\mathbf{a} = 0$, since
-$\langle q_{1}, q_{1}\rangle = \mathbf{a}^{\top}G_{v}\mathbf{a}$ and
-$\langle q_{0}, q_{1}\rangle = \mathbf{b}^{\top}G_{v}\mathbf{a}$ --- the quadratic forms and
-not the Euclidean ones, the anchored basis of \eqref{eq:basisq} being orthogonal under
+the norm condition of \eqref{eq:gauge} on this pair is
+$\mathbf{a}^{\top}G_{v}\mathbf{a} = 1$, since
+$\langle q_{1}, q_{1}\rangle = \mathbf{a}^{\top}G_{v}\mathbf{a}$ --- the quadratic form and
+not the Euclidean one, the anchored basis of \eqref{eq:basisq} being orthogonal under
 $\dd v$ only about the constant it was shifted by. Fitting unconstrained
-$\tilde{\mathbf{a}}, \tilde{\mathbf{b}}$ and setting
-$\mathbf{a} = \tilde{\mathbf{a}}/(\tilde{\mathbf{a}}^{\top}G_{v}\tilde{\mathbf{a}})^{1/2}$,
-with $\mathbf{b}$ taken in the frame of \eqref{eq:frame} below, imposes them to machine
-precision. Only $a$ is normalized: $q_{0}$ is orthogonalized against
-$q_{1}$ but keeps its own norm, which is physical. Against \salt\ in $v$
+$\tilde{\mathbf{a}}$ and setting
+$\mathbf{a} = \tilde{\mathbf{a}}/(\tilde{\mathbf{a}}^{\top}G_{v}\tilde{\mathbf{a}})^{1/2}$
+imposes it to machine precision; $\mathbf{b}$ is sampled as it is, and
+$\sum_{n} x_{p,n} = 0$ is imposed on the amplitudes by sampling them on the sum-to-zero
+hyperplane. Only $a$ is normalized: $q_{0}$ keeps its own norm, which is physical. Against \salt\ in $v$
 (\texttt{scripts/salt\_orders.py}, the track's light curve fit in magnitude space at
 each pair of orders), $K_{q} = 16$ suffices at every $x_{1} \geq -1$ and $K_{q} = 32$
 gains no more than $0.001$~mag: the light curve is reproduced to $0.007$~mag at
@@ -386,16 +389,16 @@ is exactly a rotation $R(d_{0} + \shapeturn c_{0})$ of the track about the ancho
 translation remainder. The anchor is then a reference point on the track and not
 necessarily the $g$ maximum, which it is only at $d_{0} + \shapeturn c_{0} = 0$.
 
-The conditions of \eqref{eq:gauge} on this pair are
-$\mathbf{c}^{\mathsf T}G_{\arc}\mathbf{c} = 1$ and
-$\mathbf{d}^{\mathsf T}G_{\arc}\mathbf{c} = 0$ over the extended coefficient vectors
-$\mathbf{c} = (c_{0}, c_{1}, \ldots)$ and $\mathbf{d} = (d_{0}, d_{1}, \ldots)$, with
+The norm condition of \eqref{eq:gauge} on this pair is
+$\mathbf{c}^{\mathsf T}G_{\arc}\mathbf{c} = 1$ over the extended coefficient vector
+$\mathbf{c} = (c_{0}, c_{1}, \ldots)$, with $\mathbf{d} = (d_{0}, d_{1}, \ldots)$ sampled as
+it is and $\sum_{n}x_{\psi,n} = 0$ imposed on the amplitudes, and
 $(G_{\arc})_{jk} = \int \tilde P_{j}\tilde P_{k}\,\dd\arc = \int \tilde P_{j}\tilde P_{k}\,\delta\cosh u\,\dd u$
 the Gram matrix under arclength over the gauge span, $\tilde P_{0} \equiv 1$, computed once
-for the run; imposed as above with $G_{\arc}$ in place of the identity. Both conditions are
-needed on the extended pair and neither may be traded for a point condition at the anchor:
-$\turnzero(0) = 0$ fixes $\nu$ only while $c_{0} \neq 0$ and so degenerates at the nested
-model, and $\turnone'(0) = 1$ is unusable because $\turnone'(0)$ sits $0.2\sigma$ from zero
+for the run; imposed as above with $G_{\arc}$ in place of the identity. Neither condition
+on this pair may be traded for a point condition at the anchor:
+$\turnzero(0) = 0$ in place of the amplitude condition fixes $\nu$ only while $c_{0} \neq 0$
+and so degenerates at the nested model, and $\turnone'(0) = 1$ is unusable because $\turnone'(0)$ sits $0.2\sigma$ from zero
 and changes sign in a third of consecutive draws. The sign of $\mathbf{c}$ is therefore
 still unfixed by \eqref{eq:gauge} and is relabelled downstream. The basis stays orthonormal in $u$, which
 is the measure the prior of \eqref{eq:coefprior} is written in; only the gauge inner
@@ -719,8 +722,11 @@ the clearest instance --- profiling the per-supernova parameters would push the 
 down and the fitted scatters with them --- and the reason for sampling rather than
 profiling is unchanged.
 
-The gauge is imposed by construction rather than sampled, and what is sampled is the
-gauge-invariant object itself. Each pair's invariant content is the affine line
+The remainder of this passage, to \eqref{eq:grassmeasure}, is a chart for the orthogonal
+gauge of Appendix~\ref{app:orthgauge} (\texttt{stan/rot\_grass.stan}) and is kept as the
+record of what it measured; the program of record imposes \eqref{eq:gauge} as
+Section~\ref{sec:traversal} describes. In that chart the gauge is imposed by construction
+rather than sampled, and what is sampled is the gauge-invariant object itself. Each pair's invariant content is the affine line
 $\{f_{0} + x f_{1}\}$, since the group
 \begin{equation}
   (f_{0}, f_{1}, x) \;\longmapsto\;
@@ -779,7 +785,7 @@ $Q(X)$ has orthonormal columns,
   \mathbf{d}^{\top}G\mathbf{d} = h^{2} ,
   \label{eq:gaugeid}
 \end{equation}
-so \eqref{eq:gauge} holds identically at every $(X, \theta, h)$ and $h$ is the free,
+so \eqref{eq:gaugeorth} holds identically at every $(X, \theta, h)$ and $h$ is the free,
 physical norm of $f_{0}$. No sampled vector is normalized, nothing is projected away, and no
 frame is carried by a moving partner --- the three devices every earlier form needed.
 Verified against the projection form at four dispersed starts, the log density differs by
@@ -855,7 +861,11 @@ the likelihood; under the tilde form their only curvature is
 \eqref{eq:coefprior}'s own, whose width grows with $\tau$, so the posterior's condition
 number grows with $\tau$ along directions that carry no information at all. Measured on
 the mode-bearing runs, removing the four such directions takes $\sqrt{\kappa}$ from $5.62$
-to $1.00$ and from $9.84$ to $1.38$ at median draws.
+to $1.00$ and from $9.84$ to $1.38$ at median draws. That orthogonalization belongs to the
+orthogonal gauge of Appendix~\ref{app:orthgauge}, as does the hyperplane normalization
+below; under \eqref{eq:gauge} nothing is projected out, $\mathbf{b} = \tilde{\mathbf{b}}$
+and $\mathbf{d} = \tilde{\mathbf{d}}$ in full reach the forward map, and the two discarded
+directions do not exist.
 
 Two of the four cost nothing already: the departure pairs are non-centered, so the scales
 of $\tilde{\mathbf{a}}$ and $\tilde{\mathbf{c}}$ are carried by standard normal
@@ -958,16 +968,14 @@ the one coordinate its location already is. None of this changes the posterior.
 
 The width decays so that the prior on the functions does not move when a truncation order
 does; a common width would make it a function of the order. The remaining priors are as
-follows. The departure amplitudes are normal with unit width about a mean sampled per
-amplitude, $x_p \sim \mathcal{N}(\mu_{p}, 1)$ and $\shapeturn \sim \mathcal{N}(\mu_{\psi}, 1)$
-with $\mu_{p}, \mu_{\psi}$ flat. The width is a statement because the gauge normalizes the
+follows. The departure amplitudes are flat on $[-20, 20]$ and sum to zero by \eqref{eq:gauge}, so
+there is no population mean to sample: the mean supernova is $q_{0}$ and $\turnzero$
+themselves. Their scale is a statement because the gauge normalizes the
 functions they multiply, $\langle q_{1}, q_{1}\rangle = \langle \turnone, \turnone\rangle = 1$,
 so a unit amplitude is a departure of root-mean-square $(v_{\max} - v_{\min})^{-1/2}$ in
-the log rate and $(\arc_{\mathrm{g}+} - \arc_{\mathrm{g}-})^{-1/2}$ radians along the reached track in the turning. The means are free because
-$\langle q_{0}, q_{1}\rangle = 0$ makes the reference supernova the one orthogonal to the
-departure mode and not the population mean, so a prior centred at zero would pull the
-population toward a point with no physical meaning; $\mu_{p}$ is identified because that
-same condition has fixed the component of $q_{0}$ along $q_{1}$, and $\mu_{\psi}$ likewise.
+the log rate and $(\arc_{\mathrm{g}+} - \arc_{\mathrm{g}-})^{-1/2}$ radians along the reached track in the turning. An earlier
+form, normal with unit width about a free mean per amplitude, needed the mean free only
+because of the orthogonal gauge (Appendix~\ref{app:orthgauge}).
 The time origin is written
 $\tmax = t_{0} + \Delta$ with $\Delta \sim \mathcal{N}(\mu_{\Delta}, s_{\Delta}^{2})$,
 $\mu_{\Delta}$ flat and $s_{\Delta}$ flat on $s_{\Delta} > 0$: $t_{0}$ is $B$ maximum and
@@ -997,9 +1005,8 @@ posterior; writing the mean separately makes the common mode of the block one co
 rather than thirty, for the reason the deviations of $x_p$ and $\Delta$ are written the same
 way.
 
-Where the departure amplitudes are given flat boxes in place of the normal population prior
-above --- the variant that drops the hierarchy entirely --- they take the same split and for
-the same reason, with both parts flat as in \eqref{eq:xsmean}:
+Under the orthogonal gauge of Appendix~\ref{app:orthgauge}, flat departure amplitudes
+took the same split and for the same reason, with both parts flat as in \eqref{eq:xsmean}:
 \begin{equation}
   x_{p,n} = \bar x_{p} + \delta_{p,n} , \quad \sum_{n} \delta_{p,n} = 0 ;
   \qquad
@@ -1018,11 +1025,11 @@ to $46.2$ over $255$, against exactly zero for every block already written this 
 cost is the whole of it: at $255$ the unsplit $\bar x_{p}$ was the slowest direction in the
 problem, an integrated autocorrelation time of $28.8$ draws against $2.0$ for $\bar c$, and
 a split $\hat{R}$ of $2.48$ where its own deviations sat at $1.07$. Like \eqref{eq:xsmean}
-this is a change of coordinates and not of the model: the amplitudes span the same $N$
-coordinates and, under flat priors, the same posterior. It buys conditioning, not
-identification --- $\langle q_{0}, q_{1}\rangle = 0$ fixes $\bar x_{p}$, so its value is a
-statement about the gauge and not about supernovae, and whether $q_{1}$ earns its place is
-read from the spread of the $\delta_{p}$ and from prediction, never from the mean.
+this is a change of coordinates and not of the model. It bought conditioning, not
+identification --- the orthogonal gauge fixes $\bar x_{p}$, so its value is a statement
+about the gauge and not about supernovae. Under \eqref{eq:gauge} the step is taken to its
+end: $\bar x_{p} = \bar x_{\psi} = 0$, only the deviations are sampled, and whether $q_{1}$
+earns its place is read from their spread and from prediction.
 
 An earlier version of this section centred $\xstretch$ on $\bar x_{s}$, the mean of
 $\log\,\dd\arc/\dd\phase$ in $v$ of the \salt\ track at the sample-median $x_{1}$, $-3.0$.
@@ -1559,6 +1566,57 @@ it is a proper prior on $s_{*}$, or reading the mode in $\boldsymbol{\Delta}$ as
 The case for \eqref{eq:deltafloor} is therefore that it uses a per-object measurement the
 present prior averages over, not that it repairs the geometry. It does bring a
 \salt-derived uncertainty into the prior, where $t_{0}$ itself is already in the data.
+
+\section{The orthogonal gauge}
+\label{app:orthgauge}
+
+Until 2026-12-01 the last condition of each pair in \eqref{eq:gauge} was orthogonality of
+the mean function to its departure mode,
+\begin{equation}
+  \qmean{q_{1}} = 0, \quad \langle q_{1},q_{1}\rangle = 1, \quad
+  \qmean{q_{0}} = 0, \quad \langle q_{0},q_{1}\rangle = 0;
+  \qquad
+  \langle \turnone,\turnone\rangle = 1, \quad
+  \langle \turnzero,\turnone\rangle = 0 ,
+  \label{eq:gaugeorth}
+\end{equation}
+imposed on the coefficients as $\mathbf{b}^{\top}G_{v}\mathbf{a} = 0$ and
+$\mathbf{d}^{\top}G_{\arc}\mathbf{c} = 0$ by sampling $\tilde{\mathbf{b}}, \tilde{\mathbf{d}}$
+and projecting out their components along $\mathbf{a}, \mathbf{c}$ (\texttt{stan/hier\_rot.stan}),
+or by the chart of \eqref{eq:grasschart}--\eqref{eq:gaugeid} (\texttt{stan/rot\_grass.stan}).
+The reference supernova is then the one orthogonal to the departure mode, not the population
+mean, so the amplitudes carry a free mean, $x_{p,n} = \bar x_{p} + \delta_{p,n}$ and likewise
+$\shapeturn$, as in \eqref{eq:ampmean}.
+
+Both gauges spend one condition on the freedom
+$(f_{0}, x_{n}) \mapsto (f_{0} + \lambda f_{1}, x_{n} - \lambda)$ of \eqref{eq:gaugegroup} at
+fixed $f_{1}$, and the map between them is
+$\mathbf{b}_{\mathrm{c}} = \mathbf{b}_{\mathrm{o}} + \bar x_{p}\mathbf{a}$,
+$\mathbf{d}_{\mathrm{c}} = \mathbf{d}_{\mathrm{o}} + \bar x_{\psi}\mathbf{c}$,
+$x_{n,\mathrm{c}} = x_{n,\mathrm{o}} - \bar x$. The forward map is identical at corresponding
+points. The measure is too, provided the oblique Jacobian $\log\lVert G\mathbf{a}\rVert$ of
+the projection is kept in both, the coefficient vector being flat on the full space in one
+and on a hyperplane in the other: checked on the sixty-object data at four starts,
+per-object log-likelihoods agree to $10^{-8}$ and the log density differs by exactly the
+two standard-normal terms the orthogonal form placed on its discarded components.
+
+The orthogonal gauge mixes worse because the mean amplitude is a lever. Writing
+$M = f_{0} + \bar x f_{1}$ for the mean function the data pin, the orthogonal gauge holds
+$f_{0} = M - \bar x f_{1}$, so any wobble of $f_{1}$'s shape reaches $f_{0}$ multiplied by
+$\bar x$, measured at $+2.9$ for the traversal and $-3.4 \pm 2.8$ for the turning over sixty
+objects. On stored draws at $K_{c} = 12$ the split $\hat R$ of $\mathbf{d}$ has median $1.18$
+against $1.03$ for $\mathbf{d} + \bar x_{\psi}\mathbf{c}$, and $\mathbf{b}$ $1.21$ against
+$1.06$ for $\mathbf{b} + \bar x_{p}\mathbf{a}$; at $K_{c} = 8$, $\mathbf{b}$'s $1.058$ falls to
+$1.006$. The slow direction is the departure shapes $\mathbf{a}, \mathbf{c}$, and the
+orthogonal gauge copies it into the mean functions.
+
+Sampled from the same starts on the same sixty objects (\texttt{docs/runs-ledger.md}, entry of
+2026-12-03), the centred gauge reached a largest split $\hat R$ over the global quantities of
+$1.064$ against $1.111$, with $2$ above $1.05$ against $7$, a smallest bulk effective sample
+size of $78$ against $27$, and no divergent transitions against $3$, in six percent fewer
+gradients. It did not speed the departure shapes themselves: the slowest coordinates are
+still those of $\mathbf{a}$, at $1.1$ times the orthogonal gauge's effective samples per
+gradient.
 
 \bibliographystyle{plainnat}
 \bibliography{refs}
