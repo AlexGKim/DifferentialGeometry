@@ -3639,3 +3639,15 @@ draws, caused by a diagnostic run beside them; all four are compared at 370 draw
   24. `mu_delta`'s chain means are 0.73 to 1.13, with posterior sd 0.24.
 
 Next: the `x_psi_dev` box widened to +-50 (Alex, 2026-12-03), with the same move.
+
+### 9. `Kc = 12`, `x_psi_dev` box widened to +-50, jump on every object: the wall was object 30's problem, and object 59's low solution is a leftover from `Kc = 8`
+
+Same setup as section 8, with `|x_psi_dev| <= 50` (JAX `xpsi_box`; `rot_xgq.stan` keeps 20). 300 + 600 per chain.
+
+- **Object 30.** It is data-bounded inside the wider box: median 13.5 to 14.0, 90th percentile 16.6 to 17.2, max 19.3 to 20.0. Divergences are 17 to 36 per 600 draws, against 202 to 575 in a chain that reached the wall in sections 6 to 8.
+- **Objects 14 and 38.** Both still mix (object 14 in its minor solution 0 to 0.18 of the time per chain).
+- **Object 59.** It is the only blocker. Max R-hat 1.54 sits on its six parameters. Every switch went the same way, from `x_psi_dev` about 1.2 to about 3.6: chain 1 once (at draw ~200), chain 3 once (~350), chain 2 always high, chain 4 always low. Mean `lp__` is 6 to 10 nats higher in the high solution in the same chain. So the low solution is a metastable state inherited from the `Kc = 8` starts, not a second posterior mode of comparable weight.
+- **Excluding the low solution.** Over the last 200 draws of chains 1 to 3, all in the high solution, max R-hat is 1.22 (`x_p_dev.60`, 53 > 1.05). That is too short to call converged.
+- **ESS per 1e6 gradients (all four chains).** `lp__` 50, `b_0` 371, `c_bar` 86, `mu_delta` 20, `x_psi_dev.14` 73.
+
+Next: 4 x 1000 draws continuing from the high solution (chains 1 to 3's final states, and an earlier chain-2 state), each with its chain's adapted metric and step, no warmup, same move (`warm_nuts.py --warmup 0 --adapt-from`).

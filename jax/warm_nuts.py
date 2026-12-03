@@ -10,7 +10,7 @@ ap = argparse.ArgumentParser()
 ap.add_argument('--data', required=True); ap.add_argument('--init', required=True)
 ap.add_argument('--warmup', type=int, default=300); ap.add_argument('--draws', type=int, default=600)
 ap.add_argument('--max-depth', type=int, default=12); ap.add_argument('--seed', type=int, default=1)
-ap.add_argument('--out', required=True); ap.add_argument('--delta', type=float, default=0.8); ap.add_argument('--modejump', default=None); ap.add_argument('--jumpall', default=None); ap.add_argument('--jump-every', type=int, default=2)
+ap.add_argument('--out', required=True); ap.add_argument('--delta', type=float, default=0.8); ap.add_argument('--modejump', default=None); ap.add_argument('--jumpall', default=None); ap.add_argument('--jump-every', type=int, default=2); ap.add_argument('--adapt-from', default=None)
 A = ap.parse_args(); os.makedirs(A.out, exist_ok=True)
 TD = build(json.load(open(A.data))); logp, constrain, dim = make_logp(TD)
 x = jnp.asarray(unconstrain(TD, json.load(open(A.init))))
@@ -59,7 +59,9 @@ for it in range(A.warmup):
     rows.append([it + 1, float(st.logdensity), acc, nl, dv, eps])
     if (it + 1) % 10 == 0:
         print(f'warm {it+1}: {time.time()-t0:.0f}s eps {eps:.4g} leap {nl} div {int(dv)}', flush=True)
-eps = float(np.exp(da_fin(da) if not hasattr(da, 'log_step_size_avg') else da.log_step_size_avg))
+eps = float(np.exp(da.log_step_size_avg)) if A.warmup else eps
+if A.adapt_from and not A.warmup:
+    AF = json.load(open(A.adapt_from)); eps = AF['stepsize']; imm = jnp.asarray(AF['inv_metric'])
 pd.DataFrame(rows, columns=['it', 'lp__', 'acc', 'nleap', 'div', 'eps']).to_csv(f'{A.out}/warmup.csv', index=False)
 json.dump({'stepsize': eps, 'inv_metric': np.asarray(imm).tolist()}, open(f'{A.out}/adapt.json', 'w'))
 print(f'warmup done {time.time()-t0:.0f}s eps {eps:.4g}', flush=True)
