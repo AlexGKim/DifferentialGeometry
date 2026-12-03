@@ -22,7 +22,7 @@ def evaluate(program: str, data: dict, inputs: dict, p_eval=(), s_eval=(),
     s_eval = np.asarray(s_eval, float)
     E = len(inputs["x_s_e"])
     out = {k: [] for k in OUTS}
-    base = {k: v for k, v in data.items() if k != "R"}
+    base = anchor_data(data)
     for lo in range(0, E, batch):
         hi = min(E, lo + batch)
         d = dict(base)
@@ -39,6 +39,20 @@ def evaluate(program: str, data: dict, inputs: dict, p_eval=(), s_eval=(),
                 v = np.zeros((hi - lo, 0))
             out[k].append(v)
     return {k: np.concatenate(v, axis=0) for k, v in out.items()}
+
+
+def anchor_data(data: dict) -> dict:
+    """The run's data dict with the anchor epochs (``anc_*``) filled in.
+
+    The traversal anchor belongs to the sample the globals were fitted to.  A
+    run that fitted them carries those epochs as its own ``dt``, ``z``,
+    ``start``, ``stop``; an out-of-sample run (``scripts/oos_fit.py``) carries
+    the training sample's as ``anc_*`` and its own objects in the plain names."""
+    base = {k: v for k, v in data.items() if k != "R"}
+    if "anc_dt" not in base:
+        base.update(anc_N_sn=data["N_sn"], anc_N=data["N"], anc_dt=data["dt"],
+                    anc_z=data["z"], anc_start=data["start"], anc_stop=data["stop"])
+    return base
 
 
 def thin_rows(run, n: int, seed: int = 0, chains=None) -> np.ndarray:

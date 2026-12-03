@@ -17,18 +17,21 @@
 //   gam_x, gam_y   gamma(s) at s_eval, rotated by alpha about the anchor;
 //   psi, kappa     the tangent angle (alpha included) and its s-derivative.
 //
-// The traversal anchor is rebuilt from the run's own data dict exactly as
-// rot_xgq.stan's transformed data builds it, so pass that data.json whole
-// (CmdStan ignores the keys this program does not declare).
+// The traversal anchor is rebuilt exactly as rot_xgq.stan's transformed data
+// builds it, from the epochs of the sample the globals were fitted to: anc_*,
+// which src/dgsn/viz/forward.py fills from the run's own dt, z, start, stop
+// unless the run supplies them.  An out-of-sample run (stan/rot_oos.stan)
+// supplies the training sample's, since its own epochs did not define the
+// anchor.  Pass the data.json whole (CmdStan ignores undeclared keys).
 #include dgsn_functions.stan
 data {
 #include dgsn_grid_data.stan
-  int<lower=1> N_sn;
-  int<lower=0> N;
-  vector[N] dt;
-  vector[N_sn] z;
-  array[N_sn] int<lower=1> start;
-  array[N_sn] int<lower=1> stop;
+  int<lower=1> anc_N_sn;
+  int<lower=0> anc_N;
+  vector[anc_N] anc_dt;
+  vector[anc_N_sn] anc_z;
+  array[anc_N_sn] int<lower=1> anc_start;
+  array[anc_N_sn] int<lower=1> anc_stop;
   int<lower=0, upper=1> qbar_on;
   int<lower=1> qbar_npan;
   // evaluations
@@ -52,11 +55,11 @@ data {
 }
 transformed data {
 #include dgsn_grid_tdata.stan
-  vector[N] v_ep0;
+  vector[anc_N] v_ep0;
   row_vector[Kq - 1] anchor_v;
-  for (n in 1:N_sn)
-    for (i in start[n]:stop[n]) {
-      real wph = (dt[i] / (1 + z[n]) - pmin) / (pmax - pmin);
+  for (n in 1:anc_N_sn)
+    for (i in anc_start[n]:anc_stop[n]) {
+      real wph = (anc_dt[i] / (1 + anc_z[n]) - pmin) / (pmax - pmin);
       v_ep0[i] = v_of_p(pmin + (pmax - pmin) * clamp01(wph, eps), delta_p);
     }
   anchor_v = P0v + (qbar_on == 1
