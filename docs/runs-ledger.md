@@ -3511,3 +3511,34 @@ metric and step reproduces its posterior (all 394 unconstrained means within
 4.6 to 6.6 ms against the vectorised Stan's 28.3; with `R`, a 600-draw chain
 takes 12 minutes on one core. Chains vmap, which is the route to many chains on
 a GPU; not yet measured on one.
+
+### 5. `runs/xgq-R-k812-n60`: `R` under Stan's own adaptation
+
+CmdStan `rot_xgq` (vectorised map), `R` from `scripts/xgq_rotation.py` on xgq's
+draws, starts = xgq's last draws, metric initialised to the variance of xgq's
+draws in the rotated coordinates, then 500 warmup (adaptation on, Stan's
+default windows) + 500 sampling, `max_depth 12`, one thread per chain, four
+chains on the Mac alongside other runs. Same estimator as xgq's entry, xgq at
+its 489 clean draws per chain:
+
+| | xgq | xgq-R |
+|---|---|---|
+| adapted step | 1.4e-3 to 1.9e-3 | 1.21e-2 to 1.33e-2 |
+| gradients per draw | 3845 | 502 |
+| divergences, sampling | 0 | 0 |
+| max R-hat (constrained, excl. `w_coef`) | 1.064 | 1.056 (7 > 1.05, 74 > 1.01) |
+| min ESS / 1e6 grad | 9.2 (`d_dev.6`) | 90.5 (`x_psi_dev.14`) |
+| ESS-per-gradient gain, all quantities | — | median 8.5x, min 4.0x |
+| gain on `mu_delta` / `a.1` / `x_p_bar` / `d_dev.6` / `lp__` | — | 12.2 / 11.5 / 9.5 / 13.5 / 5.8x |
+| object 14, minor-mode switches (4 chains) | 33 | 17 |
+| object 14, `x_psi` ESS / 1e6 grad | 14.8 | 96.2 |
+
+Same R-hat as xgq for 13 percent of the gradients. Wall time per chain was 3.5
+to 3.7 h (warmup 2.1 h) on shared cores, against about a day for xgq.
+Stan's windows adapt a step 15 percent smaller than the
+hand-set 0.018 of section 2, which accounts for 502 against 297 gradients
+per draw. Object 14 crosses between its two modes about four times as
+often per gradient, and is the binding quantity. One of four chains (4) spent
+under 1 percent of its draws in the minor mode, so the minor mode's weight
+(xgq 0.145, here 0.087 pooled) is not yet measured to better than a factor of
+two by either run.
