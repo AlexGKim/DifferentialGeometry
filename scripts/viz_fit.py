@@ -98,12 +98,9 @@ def main():
         pop.turning(out)
         pop.traversal(out)
         pop.lightcurves(out)
-        sstar = pop.cmagic(out)
-        if sstar.size:
-            q = np.percentile(sstar, [16, 50, 84])
-            notes.append(f"First positive zero of kappa (mean object): s* = {q[1]:.3f} "
-                         f"[{q[0]:.3f}, {q[2]:.3f}] mag, in {sstar.size} of "
-                         f"{len(pop.rows)} draws.")
+        zmed, zall = pop.cmagic(out)
+        notes.append("Zeros of kappa after peak, mean object (median curve, rest-frame days): "
+                     + ", ".join(f"{z:+.1f}" for z in zmed) + ".")
     if "C" in args.only:
         C.gallery(run, v, out)
         if args.showcase:

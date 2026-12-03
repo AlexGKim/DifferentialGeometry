@@ -34,7 +34,17 @@ class Population:
         self.run, self.v = run, variant
         self.rows = thin_rows(run, n_draws, seed=1)
         d = run.data
-        self.p = np.linspace(max(d["pmin"], -20), min(d["pmax"], 45), 261) \
+        # Phases the data reach.  Outside them the curves are prior and
+        # extrapolation (the window runs to pmin, but no epoch does), and the
+        # mode displacements there are large enough to swamp every figure, so
+        # the default grid stops at the 0.5 and 99.5 percent epoch phases.
+        ph = []
+        for i in range(1, run.n_sn + 1):
+            ep = run.epochs(i)
+            ph.append((ep["dt"] - np.median(run.draws[f"delta_t.{i}"])) / (1 + ep["z"]))
+        ph = np.concatenate(ph)
+        self.p_data = np.percentile(ph, [0.5, 99.5])
+        self.p = np.linspace(max(d["pmin"], self.p_data[0]), min(d["pmax"], self.p_data[1]), 261) \
             if p_grid is None else np.asarray(p_grid)
         s_ep = np.nanmedian(run.vec("s_epoch", int(d["N"])), axis=0) \
             if "s_epoch.1" in run.draws else None
@@ -77,7 +87,7 @@ class Population:
         ax.set_ylabel(r"$\Delta r$ from $g$ maximum, colour removed  [mag]")
         ax.set_aspect("equal", adjustable="datalim")
         ax.legend(loc="lower left")
-        ax.set_title("Track in the magnitude plane (grey: posterior draws)")
+        ax.set_title(f"Track in the magnitude plane, {self.p[0]:.0f} to {self.p[-1]:+.0f} d (grey: posterior draws)")
         save(fig, out, "B5_track", paper=True)
 
     def turning(self, out):
@@ -146,20 +156,28 @@ class Population:
         save(fig, out, "B8_mean_lightcurves", paper=True)
 
     def cmagic(self, out):
-        """B9: g against g - r along the mean track, the slope lambda and kappa's zeros."""
+        """B9: g against g - r along the mean track; the slope lambda and the
+        zeros of kappa against phase.
+
+        lambda = dg/d(g - r) = cos psi / (cos psi - sin psi), Section 6.  psi
+        and kappa come from Stan on the arclength grid and are carried to
+        phase through each draw's own s(p), by interpolation only.  Every
+        zero of kappa after peak is reported, not just the first: at this
+        order the first one sits inside the peak hairpin."""
         m = self.cases["mean"]
-        psi = m["psi"]
-        lam = np.cos(psi) / (np.cos(psi) - np.sin(psi))
-        # first positive zero of kappa, per draw
-        s = self.s
-        k = m["kappa"]
-        sstar = []
-        for row in k:
-            pos = np.flatnonzero((s[:-1] > 0) & (np.sign(row[:-1]) != np.sign(row[1:])))
-            if pos.size:
-                i = pos[0]
-                sstar.append(s[i] - row[i] * (s[i + 1] - s[i]) / (row[i + 1] - row[i]))
-        sstar = np.array(sstar)
+        p, s = self.p, self.s
+        psi_p = np.array([np.interp(m["s_of_p"][k], s, m["psi"][k]) for k in range(len(m["psi"]))])
+        kap_p = np.array([np.interp(m["s_of_p"][k], s, m["kappa"][k]) for k in range(len(m["psi"]))])
+        lam = np.cos(psi_p) / (np.cos(psi_p) - np.sin(psi_p))
+        zeros = []                      # (draw, phase) of each sign change after peak
+        for k, row in enumerate(kap_p):
+            j = np.flatnonzero((p[:-1] > 0) & (np.sign(row[:-1]) != np.sign(row[1:])))
+            for i in j:
+                zeros.append(p[i] - row[i] * (p[i + 1] - p[i]) / (row[i + 1] - row[i]))
+        zeros = np.array(zeros)
+        km = np.median(kap_p, 0)
+        jz = np.flatnonzero((p[:-1] > 0) & (np.sign(km[:-1]) != np.sign(km[1:])))
+        zmed = [p[i] - km[i] * (p[i + 1] - p[i]) / (km[i + 1] - km[i]) for i in jz]
         fig, ax = plt.subplots(1, 2, figsize=(10.5, 4.4))
         g, gr = m["mag_g"], m["mag_g"] - m["mag_r"]
         for r in range(min(60, len(g))):
@@ -167,28 +185,33 @@ class Population:
         gx, gy = np.median(gr, 0), np.median(g, 0)
         ax[0].plot(gx, gy, color=INK, lw=2)
         for t in PHASE_TICKS:
-            j = np.argmin(np.abs(self.p - t))
+            j = np.argmin(np.abs(p - t))
             ax[0].plot(gx[j], gy[j], "o", ms=5, color=INK, mec="white", mew=1)
             ax[0].annotate(f"{t:+d} d", (gx[j], gy[j]), xytext=(6, -3),
                            textcoords="offset points", fontsize=7)
+        for z in zmed:
+            j = np.argmin(np.abs(p - z))
+            ax[0].plot(gx[j], gy[j], "D", ms=6, color=MODE_HI, mec="white", mew=1)
         ax[0].invert_yaxis()
         ax[0].set_xlabel(r"$g - r - c$  [mag]")
         ax[0].set_ylabel(r"$g - g_{\max}$  [mag]")
-        ax[0].set_title("Colour-magnitude view of the mean track")
-        _band(ax[1], s, lam, INK, r"$\lambda(s)=dg/d(g-r)$")
+        ax[0].set_title("Colour-magnitude view (diamonds: zeros of $\\kappa$)")
+        post = p >= 0
+        _band(ax[1], p[post], lam[:, post], INK, r"$\lambda=dg/d(g-r)$")
         ax[1].set_ylim(-4, 8)
         ax[1].axhline(0, color=MUTED, lw=0.7)
-        ax[1].set_xlabel("arclength $s$  [mag]")
-        ax[1].set_ylabel(r"CMAGIC slope $\lambda$ (poles where $g-r$ is stationary)")
-        if sstar.size:
-            q = np.percentile(sstar, [16, 50, 84])
-            ax[1].axvspan(q[0], q[2], color=MODE_HI, alpha=0.15, lw=0)
-            ax[1].axvline(q[1], color=MODE_HI, lw=1)
-            ax[1].set_title(f"first zero of $\\kappa$ at $s^*$ = {q[1]:.2f} "
-                            f"(+{q[2]-q[1]:.2f}/-{q[1]-q[0]:.2f}), "
-                            f"{sstar.size}/{len(k)} draws have one")
-        ax[1].legend(loc="best")
+        for z in zmed:
+            ax[1].axvline(z, color=MODE_HI, lw=1)
+        if zeros.size:
+            ax[1].hist(zeros, bins=np.arange(0, p[-1] + 0.5, 0.5), bottom=-4,
+                       weights=np.full(zeros.size, 3.0 / len(kap_p)), color=MODE_HI, alpha=0.35)
+        ax[1].set_xlabel("rest-frame phase $p$  [d]")
+        ax[1].set_ylabel(r"CMAGIC slope $\lambda$ (poles: $g-r$ stationary)")
+        ax[1].set_title("zeros of $\\kappa$ (median): " +
+                        ", ".join(f"{z:+.1f} d" for z in zmed) + "; histogram: per draw")
+        ax[1].legend(loc="upper right")
         fig.suptitle(f"Kpsi = {self.run.data['Kpsi']}, Kc = {self.run.data.get('Kc', '-')}: "
-                     "resolution near peak is coarse, zeros of kappa are provisional", fontsize=8, color=MUTED, y=0.995)
+                     "resolution near peak is coarse, zeros of kappa are provisional",
+                     fontsize=8, color=MUTED, y=0.995)
         save(fig, out, "B9_cmagic", paper=True)
-        return sstar
+        return np.array(zmed), zeros

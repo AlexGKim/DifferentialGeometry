@@ -18,7 +18,9 @@ from .style import chain_colour, save, INK, MUTED, BAND, MODE_LO, MODE_HI
 
 # Per-epoch and bookkeeping columns: not quantities to converge on.
 SKIP_STEMS = ("resid_z", "s_epoch", "lp_sn", "ll_sn", "chi2_sn", "s_pmin", "s_pmax",
-              "flip_q", "flip_psi", "w_coef")
+              "flip_q", "flip_psi", "w_coef",
+              # exact copies or sign-relabelled copies of a kept column
+              "x_p", "x_psi", "x_p_dev", "x_psi_dev", "a", "c", "x_p_bar", "x_psi_bar")
 
 
 def _stem(c: str) -> str:
@@ -86,7 +88,7 @@ def traces(run: Run, names, out, stem="A1_traces", title=""):
     save(fig, out, stem)
 
 
-def rhat_ess(run: Run, tab: pd.DataFrame, out, n_label: int = 20):
+def rhat_ess(run: Run, tab: pd.DataFrame, out, n_label: int = 8):
     fig, ax = plt.subplots(1, 2, figsize=(11, 4.2))
     r = tab.rhat.to_numpy()
     ax[0].plot(np.arange(1, len(r) + 1), r, ".", ms=3, color=INK)
@@ -99,17 +101,19 @@ def rhat_ess(run: Run, tab: pd.DataFrame, out, n_label: int = 20):
     ax[0].set_title(f"{len(r)} quantities: {np.sum(r > 1.01)} above 1.01, "
                     f"{np.sum(r > 1.05)} above 1.05")
     for k in range(min(n_label, len(tab))):
-        ax[0].annotate(tab.name[k], (k + 1, r[k]), fontsize=6, xytext=(4, -2),
-                       textcoords="offset points", color=INK)
+        ax[0].annotate(tab.name[k], (k + 1, r[k]), fontsize=6, xytext=(6, 6 - 9 * k),
+                       textcoords="offset points", color=INK,
+                       arrowprops=dict(arrowstyle="-", color=MUTED, lw=0.5))
     stems = tab.stem.unique()
     glob = tab.name.str.contains(r"\.") == False  # noqa: E712
     ax[1].scatter(tab.ess_bulk[~glob], tab.ess_tail[~glob], s=5, color=MUTED,
                   label="per-object and vector entries")
     ax[1].scatter(tab.ess_bulk[glob], tab.ess_tail[glob], s=14, color=BAND[2],
                   label="global scalars")
-    for _, row in tab.nsmallest(8, "ess_bulk").iterrows():
+    for k, (_, row) in enumerate(tab.nsmallest(5, "ess_tail").iterrows()):
         ax[1].annotate(row["name"], (row.ess_bulk, row.ess_tail), fontsize=6,
-                       xytext=(3, 2), textcoords="offset points")
+                       xytext=(25, 30 - 9 * k), textcoords="offset points",
+                       arrowprops=dict(arrowstyle="-", color=MUTED, lw=0.5))
     ax[1].set_xscale("log")
     ax[1].set_yscale("log")
     ax[1].set_xlabel("bulk ESS")
