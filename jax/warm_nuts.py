@@ -10,12 +10,18 @@ ap = argparse.ArgumentParser()
 ap.add_argument('--data', required=True); ap.add_argument('--init', required=True)
 ap.add_argument('--warmup', type=int, default=300); ap.add_argument('--draws', type=int, default=600)
 ap.add_argument('--max-depth', type=int, default=12); ap.add_argument('--seed', type=int, default=1)
-ap.add_argument('--out', required=True); ap.add_argument('--delta', type=float, default=0.8)
+ap.add_argument('--out', required=True); ap.add_argument('--delta', type=float, default=0.8); ap.add_argument('--modejump', default=None)
 A = ap.parse_args(); os.makedirs(A.out, exist_ok=True)
 TD = build(json.load(open(A.data))); logp, constrain, dim = make_logp(TD)
 x = jnp.asarray(unconstrain(TD, json.load(open(A.init))))
 h = -np.diag(np.asarray(jax.jit(jax.hessian(logp))(x)))
 imm = jnp.asarray(np.where(h > 0, 1 / np.maximum(h, 1e-12), 1.0).clip(1e-10, 10.0))
+MV = None
+if A.modejump:
+    from modejump import make_G, build_move
+    from mj_setup import offs_names
+    MJ = json.load(open(A.modejump)); MV = build_move(logp, make_G(offs_names(TD), TD['N_sn'], MJ['j']), MJ['tA0'], MJ['tB0'])
+nacc = [0, 0]
 step = jax.jit(lambda k, st, e, m: blackjax.nuts(logp, e, m, max_num_doublings=A.max_depth).step(k, st))
 st = blackjax.nuts.init(x, logp); key = jax.random.PRNGKey(A.seed)
 da_init, da_up, da_fin = dual_averaging_adaptation(A.delta)
@@ -28,6 +34,10 @@ eps = 1e-3; da = da_init(eps); win = []; t0 = time.time(); rows = []
 def run(it, e, m):
     global st, key
     key, sk = jax.random.split(key); st, info = step(sk, st, e, m)
+    if MV is not None:
+        key, sk = jax.random.split(key); xn, ln, ac, pa = MV(sk, st.position, st.logdensity)
+        nacc[0] += int(ac); nacc[1] += 1
+        if bool(ac): st = blackjax.nuts.init(xn, logp)
     return float(info.acceptance_rate), int(info.num_integration_steps), bool(info.is_divergent)
 for it in range(A.warmup):
     acc, nl, dv = run(it, jnp.asarray(eps), imm)
@@ -55,4 +65,4 @@ for it in range(A.draws):
     out.append([it + 1, float(st.logdensity), acc, nl, float(dv)] + list(np.concatenate([np.atleast_1d(np.asarray(v)).ravel() for v in cons.values()])))
     if (it + 1) % 10 == 0 or it + 1 == A.draws:
         pd.DataFrame(out, columns=['draw', 'lp__', 'accept_stat__', 'n_leapfrog__', 'divergent__'] + names).to_csv(f'{A.out}/draws.csv', index=False)
-        print(f'draw {it+1}: {time.time()-t1:.0f}s leap {nl} div {int(sum(r[4] for r in out))}', flush=True)
+        print(f'draw {it+1}: {time.time()-t1:.0f}s leap {nl} div {int(sum(r[4] for r in out))} jumps acc {nacc[0]}/{nacc[1]}', flush=True)
