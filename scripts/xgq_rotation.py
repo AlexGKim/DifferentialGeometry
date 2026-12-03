@@ -2,6 +2,8 @@
 
     python scripts/xgq_rotation.py --run runs/xgq-kc8-k812-n60 [--per-chain 3]
         [--out runs/xgq-kc8-k812-n60/R-eig.json] [--apply-to runs/X/data.json]
+    python scripts/xgq_rotation.py --at runs/xgq-train-k812-n442
+        # no draws yet: Hessians at that directory's inits-*.json, in its own data
 
 Why.  Under the centred gauge the step size of every xgq chain is set by one
 direction of the coefficient block, d_til.1 + d_til.3 at nearly equal weight,
@@ -60,8 +62,11 @@ def main():
     ap.add_argument("--per-chain", type=int, default=3)
     ap.add_argument("--out", default=None)
     ap.add_argument("--apply-to", default=None, help="data.json to write a copy of with R set")
+    ap.add_argument("--at", default=None,
+                    help="run directory without draws (e.g. from xgq_scale.py): use its data.json and "
+                         "inits-*.json as the points, and skip the screen, which needs draws")
     a = ap.parse_args()
-    run = ROOT / a.run
+    run = ROOT / (a.at or a.run)
     data = json.loads((run / "data.json").read_text())
     if not np.allclose(np.asarray(data["R"]), np.eye(len(data["R"]))):
         sys.exit("the source run must have been sampled with R = I")
@@ -73,26 +78,35 @@ def main():
         opts["CXX"] = "/usr/bin/clang++"
     m = CmdStanModel(stan_file=STAN / "rot_xgq.stan",
                      stanc_options={"include-paths": [str(STAN)]}, cpp_options=opts)
-    dfs = [pd.read_csv(c, comment="#") for c in sorted(run.glob("rot_xgq-[1-9].csv"))]
-    samp = [df.iloc[len(df) // 2:] for df in dfs]     # sampling half (save_warmup)
-    W = np.concatenate([s[[f"w_coef.{i+1}" for i in range(nw)]].to_numpy() for s in samp])
-    sd = W.std(0)
+    if a.at:
+        points = [{k: np.atleast_1d(np.asarray(v, float)) for k, v in json.loads(f.read_text()).items()}
+                  for f in sorted(run.glob("inits-*.json"))]
+        for p in points:
+            for b in STZ:
+                p[b] = p[b] - p[b].mean()
+        W = None
+        sd = np.full(nw, 1e-2)
+    else:
+        dfs = [pd.read_csv(c, comment="#") for c in sorted(run.glob("rot_xgq-[1-9].csv"))]
+        samp = [df.iloc[len(df) // 2:] for df in dfs]     # sampling half (save_warmup)
+        W = np.concatenate([s[[f"w_coef.{i+1}" for i in range(nw)]].to_numpy() for s in samp])
+        sd = W.std(0)
+        points = [draw_dict(s.iloc[i]) for s in samp
+                  for i in np.linspace(0, len(s) - 1, a.per_chain).astype(int)]
     Hs = []
-    for s in samp:
-        for i in np.linspace(0, len(s) - 1, a.per_chain).astype(int):
-            p = draw_dict(s.iloc[i])
-            H = np.zeros((nw, nw))
-            for j in range(nw):
-                h = 1e-4 * sd[j]
-                g = []
-                for sgn in (+1, -1):
-                    q = {k: v.copy() for k, v in p.items()}
-                    q["w_coef"][j] += sgn * h
-                    lp = m.log_prob(as_json(q), str(run / "data.json"), jacobian=True, sig_figs=18)
-                    g.append(lp.iloc[0, 1:1 + nw].to_numpy(float))
-                H[:, j] = -(g[0] - g[1]) / (2 * h)
-            Hs.append(0.5 * (H + H.T))
-            print(f"draw {len(Hs)}: done", flush=True)
+    for p in points:
+        H = np.zeros((nw, nw))
+        for j in range(nw):
+            h = 1e-4 * sd[j]
+            g = []
+            for sgn in (+1, -1):
+                q = {k: v.copy() for k, v in p.items()}
+                q["w_coef"][j] += sgn * h
+                lp = m.log_prob(as_json(q), str(run / "data.json"), jacobian=True, sig_figs=18)
+                g.append(lp.iloc[0, 1:1 + nw].to_numpy(float))
+            H[:, j] = -(g[0] - g[1]) / (2 * h)
+        Hs.append(0.5 * (H + H.T))
+        print(f"draw {len(Hs)}: done", flush=True)
     Hs = np.array(Hs)
     Hm = Hs.mean(0)
     R = np.zeros((nw, nw))
@@ -104,12 +118,17 @@ def main():
     def lmax(Rm):
         s = (W @ Rm).std(0)
         return np.median([np.linalg.eigvalsh((Rm.T @ H @ Rm) * s[:, None] * s[None, :])[-1] for H in Hs])
-    l0, l1 = lmax(np.eye(nw)), lmax(R)
-    print(f"coefficient block, largest curvature in posterior-sd units (median over {len(Hs)} draws): "
-          f"R = I {l0:.3g}, R = eig {l1:.3g}; sqrt ratio {np.sqrt(l0 / l1):.2f}")
+    if W is not None:
+        l0, l1 = lmax(np.eye(nw)), lmax(R)
+        print(f"coefficient block, largest curvature in posterior-sd units (median over {len(Hs)} draws): "
+              f"R = I {l0:.3g}, R = eig {l1:.3g}; sqrt ratio {np.sqrt(l0 / l1):.2f}")
+    else:
+        e = np.linalg.eigvalsh(Hm)
+        print(f"mean -Hessian of the coefficient block at {len(Hs)} starts: eigenvalues {e[-1]:.3g} .. {e[0]:.3g}")
     out = Path(a.out) if a.out else run / "R-eig.json"
     out.write_text(json.dumps({"R": R.tolist()}))
-    (out.parent / "metric-R.json").write_text(json.dumps({"w_coef_var": (W @ R).var(0).tolist()}))
+    if W is not None:
+        (out.parent / "metric-R.json").write_text(json.dumps({"w_coef_var": (W @ R).var(0).tolist()}))
     print(f"wrote {out}")
     if a.apply_to:
         dst = json.loads(Path(a.apply_to).read_text())
