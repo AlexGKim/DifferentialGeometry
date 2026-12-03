@@ -779,4 +779,189 @@ functions {
     v[1] += ehat[1] >= 0 ? 1 : -1;
     return (z - (2 * dot_product(v, z) / dot_self(v)) * v)[2:n];
   }
+
+  // ---- Vectorised forward map, 2026-12-03 ------------------------------
+  // The same arithmetic as arclength_a, curve and log_flux_rot, rearranged
+  // so that autodiff records far fewer nodes.  Two changes, neither of which
+  // touches the model:
+  //   * a Legendre series sum_k coef_k Pn_k(x) is summed by Clenshaw's
+  //     recurrence on a whole vector of abscissae at once, instead of
+  //     building one legendre_row per abscissa and dotting it;
+  //   * the turning basis is (P - P0) T, so (P - P0) T pc = P (T pc) - P0 (T pc):
+  //     T pc is formed once per supernova instead of an 11 x 11 product at
+  //     every quadrature node.
+  // Every epoch's J fresh nodes are laid out as one J x N matrix, column i
+  // being epoch i, so the J-point sums are the weight row times that matrix.
+  //
+  // Checked at sixteen stored draws of runs/xgq-kc8-k812-n60: lp agrees with
+  // partial_sum_floor_rot to 2e-11 and every gradient component to a relative
+  // 8e-10, and a gradient costs 9 ms against 20.5 (STAN_THREADS build, one
+  // thread).  scripts/check_fast_forward.py repeats the check.  Most of the
+  // saving is in autodiff: the old path recorded an 11 x 11 product and a
+  // twelve-term row at each of J nodes per epoch.
+
+  // sum_{k=1}^{n} coef[k] * Pn_k(x), Pn_k the degree-k Legendre polynomial
+  // on [lo, hi] scaled as in legendre_row.  Degree 0 is excluded, matching
+  // the [2:K] slice of traversal_row and turning_row.
+  vector legendre_series(vector x, vector coef, real lo, real hi) {
+    // Clenshaw: P_{k+1} = A_k t P_k - B_k P_{k-1}, A_k = (2k+1)/(k+1),
+    // B_k = k/(k+1); the scaled coefficient of degree k is
+    // coef[k] sqrt((2k+1)/(hi-lo)), and degree 0 carries zero.
+    int n = rows(coef);
+    int M = rows(x);
+    vector[M] t = (2 / (hi - lo)) * (x - lo) - 1;
+    vector[M] b1 = rep_vector(coef[n] * sqrt((2 * n + 1) / (hi - lo)), M);
+    vector[M] b2 = rep_vector(0, M);
+    for (i in 1:(n - 1)) {
+      int k = n - i;              // k = n-1 .. 1
+      vector[M] bk = ((2 * k + 1.0) / (k + 1)) * (t .* b1)
+                     - ((k + 1.0) / (k + 2)) * b2
+                     + coef[k] * sqrt((2 * k + 1) / (hi - lo));
+      b2 = b1;
+      b1 = bk;
+    }
+    // f = c_0 P_0 + b_1 P_1 - B_1 b_2 P_0 with c_0 = 0, P_1 = t, B_1 = 1/2
+    return t .* b1 - 0.5 * b2;
+  }
+
+  vector arclength_fast(vector p, real x_s, vector qc, row_vector anchor,
+                        int Kq, real vlo, real vhi, real delta_p, int m, int J,
+                        vector edges_v, matrix Xv_nodes, vector jacw_v,
+                        vector xg, vector wg) {
+    int N = rows(p);
+    real x_s_a = x_s - anchor * qc;
+    vector[2 * m + 1] C = prefix_from_zero(exp(Xv_nodes * qc) .* jacw_v, m, J);
+    vector[N] v;
+    vector[N] e0;
+    vector[N] Cq;
+    for (i in 1:N) {
+      v[i] = v_of_p(p[i], delta_p);
+      int q = panel_of(v[i], edges_v);
+      e0[i] = edges_v[q];
+      Cq[i] = C[q];
+    }
+    {
+      row_vector[N] hw = 0.5 * (v - e0)';
+      matrix[J, N] Vn = rep_matrix(0.5 * (v + e0)', J) + xg * hw;
+      vector[J * N] vf = to_vector(Vn);
+      vector[J * N] g = exp(legendre_series(vf, qc, vlo, vhi)) .* cosh(vf);
+      row_vector[N] part = (delta_p * wg') * to_matrix(g, J, N);
+      return exp(x_s_a) * (Cq + (part .* hw)');
+    }
+  }
+
+  matrix curve_fast(vector s, vector pc,
+                    int Kpsi, real ulo, real uhi, real delta, int m, int J,
+                    vector edges_u, matrix Xu_nodes, vector jacw_u,
+                    vector xg, vector wg, row_vector P0, matrix T) {
+    int N = rows(s);
+    matrix[N, 2] g;
+    vector[rows(Xu_nodes)] psi = -pi() / 2 + Xu_nodes * pc;
+    vector[2 * m + 1] Cx = prefix_from_zero(cos(psi) .* jacw_u, m, J);
+    vector[2 * m + 1] Cy = prefix_from_zero(sin(psi) .* jacw_u, m, J);
+    vector[Kpsi - 1] Tpc = T * pc;
+    real off = -pi() / 2 - P0 * Tpc;
+    vector[N] u;
+    vector[N] e0;
+    vector[N] Cxq;
+    vector[N] Cyq;
+    for (i in 1:N) {
+      u[i] = u_of_s(s[i], delta);
+      int q = panel_of(u[i], edges_u);
+      e0[i] = edges_u[q];
+      Cxq[i] = Cx[q];
+      Cyq[i] = Cy[q];
+    }
+    {
+      row_vector[N] hw = 0.5 * (u - e0)';
+      matrix[J, N] Un = rep_matrix(0.5 * (u + e0)', J) + xg * hw;
+      vector[J * N] uf = to_vector(Un);
+      vector[J * N] ps = off + legendre_series(uf, Tpc, ulo, uhi);
+      vector[J * N] jc = cosh(uf);
+      row_vector[N] sw = hw * delta;
+      matrix[J, N] X = to_matrix(jc .* cos(ps), J, N);
+      matrix[J, N] Y = to_matrix(jc .* sin(ps), J, N);
+      g[:, 1] = Cxq + ((wg' * X) .* sw)';
+      g[:, 2] = Cyq + ((wg' * Y) .* sw)';
+    }
+    return g;
+  }
+
+  matrix log_flux_rot_fast(vector dt, array[] int band, real z,
+                      real m_peak, real colr, real x_s, real x_p, real x_psi,
+                      real delta_t, real alpha,
+                      vector a, vector b, vector c, vector d,
+                      real pmin, real pmax, real smin, real smax,
+                      real eps, real eps_t, real eps_s, real zp,
+                      int Kq, real vlo, real vhi, real delta_p,
+                      int Kpsi, real ulo, real uhi, real delta,
+                      int m, int J, vector edges_v, matrix Xv_nodes, vector jacw_v,
+                      vector edges_u, matrix Xu_nodes, vector jacw_u,
+                      vector xg, vector wg, row_vector P0, matrix T,
+                      row_vector anchor) {
+    int N = rows(dt);
+    matrix[N, 4] out;
+    vector[N] p_hat;
+    vector[N] s_hat;
+    for (i in 1:N) {
+      real w = ((dt[i] - delta_t) / (1 + z) - pmin) / (pmax - pmin);
+      p_hat[i] = pmin + (pmax - pmin) * clamp01(w, eps);
+      out[i, 2] = log_taper(w, eps_t);
+    }
+    {
+      vector[N] s = arclength_fast(p_hat, x_s, b + x_p * a, anchor,
+                                   Kq, vlo, vhi, delta_p,
+                                   m, J, edges_v, Xv_nodes, jacw_v, xg, wg);
+      for (i in 1:N) {
+        real vs = (s[i] - smin) / (smax - smin);
+        s_hat[i] = smin + (smax - smin) * clamp01(vs, eps_s);
+        out[i, 3] = s[i];
+        out[i, 4] = s_hat[i];
+      }
+    }
+    {
+      matrix[N, 2] g = curve_fast(s_hat, d + x_psi * c, Kpsi, ulo, uhi, delta, m, J,
+                                  edges_u, Xu_nodes, jacw_u, xg, wg, P0, T);
+      real ca = cos(alpha);
+      real sa = sin(alpha);
+      for (i in 1:N) {
+        real g0 = ca * g[i, 1] - sa * g[i, 2];
+        real g1 = sa * g[i, 1] + ca * g[i, 2];
+        real mag = (band[i] == 1) ? g0 + m_peak : g1 + m_peak - colr;
+        out[i, 1] = -0.4 * log(10) * (mag - zp);
+      }
+    }
+    return out;
+  }
+
+  real partial_sum_floor_rot_fast(array[] int sn, int first, int last,
+                   vector dt, vector f, vector sig_f, vector sfrac,
+                   array[] int band,
+                   array[] int start, array[] int stop, vector z,
+                   vector m_peak, vector colr, vector x_s, vector x_p, vector x_psi,
+                   vector delta_t, vector alpha,
+                   vector a, vector b, vector c, vector d,
+                   real pmin, real pmax, real smin, real smax,
+                   real eps, real eps_t, real eps_s, real zp,
+                   int Kq, real vlo, real vhi, real delta_p,
+                   int Kpsi, real ulo, real uhi, real delta,
+                   int m, int J, vector edges_v, matrix Xv_nodes, vector jacw_v,
+                   vector edges_u, matrix Xu_nodes, vector jacw_u,
+                   vector xg, vector wg, row_vector P0, matrix T,
+                   row_vector anchor) {
+    real total = 0;
+    for (n in sn) {
+      int lo = start[n];
+      int hi = stop[n];
+      matrix[hi - lo + 1, 4] lf = log_flux_rot_fast(dt[lo:hi], band[lo:hi], z[n],
+          m_peak[n], colr[n], x_s[n], x_p[n], x_psi[n], delta_t[n], alpha[n],
+          a, b, c, d, pmin, pmax, smin, smax, eps, eps_t, eps_s, zp,
+          Kq, vlo, vhi, delta_p, Kpsi, ulo, uhi, delta, m, J,
+          edges_v, Xv_nodes, jacw_v, edges_u, Xu_nodes, jacw_u, xg, wg, P0, T,
+          anchor);
+      total += neg2_loglike_floor(f[lo:hi], sig_f[lo:hi], exp(lf[:, 1]),
+                                  exp(lf[:, 2]), sfrac[lo:hi]);
+    }
+    return -0.5 * total;
+  }
 }
