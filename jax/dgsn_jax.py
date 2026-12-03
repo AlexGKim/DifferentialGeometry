@@ -206,7 +206,7 @@ def make_logp(TD, flat=True, chart=None):
         lp += jnp.log(jnp.linalg.norm(TDj['Gvq'] @ a)) + jnp.log(jnp.linalg.norm(TDj['Gse'] @ ce))
         lp += -0.5 * jnp.sum((p['sigma_b'] / 0.1) ** 2)
         lp += -0.5 * jnp.sum((p['d_dev'] / TD['d_sd']) ** 2)
-        oob = (jnp.any(jnp.abs(p['x_s']) > 20) | jnp.any(jnp.abs(p['x_p_dev']) > 20) | jnp.any(jnp.abs(p['x_psi_dev']) > 20))
+        oob = (jnp.any(jnp.abs(p['x_s']) > 20) | jnp.any(jnp.abs(p['x_p_dev']) > 20) | jnp.any(jnp.abs(p['x_psi_dev']) > TD.get('xpsi_box', 20.0)))
         if flat:
             ll = flat_loglike(TDj, p['m_peak'], colr, x_s_tot, x_p, x_psi, delta_t, alpha, a, b, c, d, p['sigma_b'])
         else:

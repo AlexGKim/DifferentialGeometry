@@ -3613,3 +3613,29 @@ labelling one. It is the model's box: at the divergent draws object 30's `x_psi_
 and max 20.0, against the `uniform(-20, 20)` wall on the deviations (median 14.0 at the clean draws).
 `rot_xgq.stan`'s comment that "neither wall has been approached" holds at `Kc = 8` (|x_psi| to 9.6) and
 fails at `Kc = 12`, consistent with the amplitude spread doubling from `Kc` 8 to 12 (2026-12-01).
+
+### 8. `Kc = 12` with the jump on every object (`jax/modejump_all.py`): 14 and 38 mix, 59 is coupled to the globals
+
+The per-object move runs every second link. For each object, its proposal is a mixture of
+Laplace Gaussians from three fixed starts. The starts are the object's mean over sections 6
+and 7, with `x_psi_dev` offset by -5, 0 and +5. They are fitted in one batched
+Levenberg-Marquardt pass on the separable per-object density (that object's likelihood, the
+`d_dev` prior, and the `m_peak` Jacobian). Acceptance uses the exact `logp`. About 25 percent
+of object moves were accepted. Two chains were lost to an out-of-memory kill at 410 and 380
+draws, caused by a diagnostic run beside them; all four are compared at 370 draws.
+
+- Object 14 is in the minor solution 0.01 to 0.21 of the time per chain, and object 38 0 to
+  0.06. Neither is stuck any more.
+- Max R-hat is 1.57, now on **object 59**: chain 2 holds `x_psi_dev` near 3.6 throughout,
+  chains 1 and 4 switch once from 1.2 to 3.6, and chain 3 stays at 1.1. The conditional of
+  object 59's six parameters given the rest has two peaks, at `x_psi_dev` 1.0 to 1.6 and 3.9.
+  Their relative height depends on the globals: at a chain-3 state the upper peak is 1.25
+  nats lower, and at a chain-2 state it is 18.5 nats higher. At the chain-3 state, 45 sweeps
+  of the move with 12 or 30 Newton iterations and three or five starts made no jump. A
+  per-object move cannot reach a solution whose weight is set by slowly moving globals.
+- Object 30 again drifted to the `x_psi_dev` wall in chain 4 (202 of its 370 draws were
+  divergent, with `x_psi_dev.30` at median 19.1 at the divergences).
+- ESS per 1e6 gradients over the four chains: `lp__` 87, `b_0` 223, `mu_delta` 13, `c_bar`
+  24. `mu_delta`'s chain means are 0.73 to 1.13, with posterior sd 0.24.
+
+Next: the `x_psi_dev` box widened to +-50 (Alex, 2026-12-03), with the same move.

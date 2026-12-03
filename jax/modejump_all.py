@@ -32,7 +32,7 @@ def make_obj_lp(TD, constrain):
         ll = vsn(TDj['dt'], TDj['f'], TDj['sig_f'], TDj['isg'], sfr, TDj['mask'], TDj['z'],
                  mp, g['cbar'] + cd, xs + g['b0'] / sq, xp, xpsi, g['mu'] + dd, g['d0'] + xpsi * g['c0'],
                  g['a'], g['b'], g['c'], g['d'])
-        oob = (jnp.abs(xs) > 20) | (jnp.abs(xp) > 20) | (jnp.abs(xpsi) > 20)
+        oob = (jnp.abs(xs) > 20) | (jnp.abs(xp) > 20) | (jnp.abs(xpsi) > TD.get('xpsi_box', 20.0))
         return jnp.where(oob, -1e10, ll + lj - 0.5 * (dd / TD['d_sd']) ** 2)
     return glob, obj_lp
 def make_sweep(TD, logp, constrain, offs_names, starts, offs=(-8., -4., 0., 4., 8.), newton=20, infl=1.3, every_obj=True):
@@ -50,7 +50,7 @@ def make_sweep(TD, logp, constrain, offs_names, starts, offs=(-8., -4., 0., 4., 
             x = x.at[oi[b]:oi[b] + Ns - 1].add(du[k] / (1 - 1 / Ns) * Sj[j])   # v += t(e_j - 1/N), t(1-1/N) = du
         return x
     st0 = np.repeat(np.asarray(starts)[None], len(offs), 0).copy()    # (K, Ns, 6)
-    for i, o in enumerate(offs): st0[i, :, 4] = np.clip(st0[i, :, 4] + o, -19, 19)
+    for i, o in enumerate(offs): st0[i, :, 4] = np.clip(st0[i, :, 4] + o, -TD.get('xpsi_box', 20.0) + 1, TD.get('xpsi_box', 20.0) - 1)
     st0 = jnp.asarray(st0)
     def F(g, U): return obj_lp(g, U)
     def blocks(g, U):
