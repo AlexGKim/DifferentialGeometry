@@ -3573,3 +3573,40 @@ deltas, and chain 4 at delta 0.8 failed in the same way as `hier_rot` chain 1
 Reading: with `R` the cost of `Kc = 12` is no longer the bulk geometry. It is one
 object's two-solution structure, which needs a move between the modes (or a
 measured mode weight), not a longer run.
+
+### 7. `Kc = 12` with `R` and a jump move for object 14: object 14 fixed, objects 38 and 30 next
+
+`jax/modejump.py`: Metropolis-within-Gibbs move on object 14's six local
+parameters (`m_peak`; `c_dev`, `x_s`, `x_p_dev`, `x_psi_dev`, `d_dev` each along
+`S^T e_14`, so each sum stays zero), applied once after every NUTS transition.
+Proposal: equal mixture of two Laplace Gaussians (covariance x 1.3^2), each found
+by Levenberg-Marquardt ascent of the conditional from a fixed start (each
+solution's mean `t` in section 6's chains 1 and 2). The proposal depends only on
+the other parameters, so the move leaves the posterior invariant. Same data,
+starts and warmup as section 6, `adapt_delta` 0.8, 300 + 600 per chain,
+`jax/warm_nuts.py --modejump`.
+
+| chain | jumps accepted | obj 14 switches (0 to 2 in sec. 6) | obj 14 in minor solution | divergences / 600 |
+|---|---|---|---|---|
+| 1 | 241 / 900 | 34 | 0.14 | 0 |
+| 2 | 289 / 900 | 76 | 0.14 | 363 (all after draw 200) |
+| 3 | 227 / 900 | 18 | 0.02 | 12 |
+| 4 | 203 / 900 | 10 | 0.01 | 20 |
+
+Object 14 now crosses freely, including from chain 2, which started in its minor
+solution and in section 6 never left it. Overall convergence did not improve, because two
+other objects show the same kind of problem at `Kc = 12`:
+
+- **Object 38.** Chain 1 sat for all 600 draws in a second solution,
+  `x_psi_dev` about -0.4 against 3.3 in every other chain, with `lp` about 8
+  nats lower. Max R-hat 2.3 is on this object.
+- **Object 30.** Chain 2 drifted at draw about 200 from `x_psi_dev` about 13.6 to
+  18 to 19, and from then on 77 to 97 of every 100 draws were divergent. The
+  divergences track that region, not object 14 (82 of its 87 minor-solution
+  draws fall after draw 200).
+
+Reading: at `Kc = 12` the multimodality is per object and not confined to object
+14. A per-object move would need to find every object's solutions rather
+than use two known starts for one object. Object 30's drift is a separate,
+divergent region at large `x_psi`, and that is a geometry problem, not a
+labelling one.
