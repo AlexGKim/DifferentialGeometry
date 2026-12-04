@@ -3402,6 +3402,304 @@ along the traversal mode is searched for. The warm start for a larger sample is
 `scripts/xgq_scale.py` (`38f5003`), gated to 1e-11 in per-object ll at 120 and
 442 objects.
 
+## 2026-12-03 — speed and convergence of `rot_xgq` without changing the model: a 2.25x cheaper gradient, and a rotation `R` worth 13 to 21x in ESS per gradient
+
+All measured against `runs/xgq-kc8-k812-n60` (2000 sampling draws, 7.52M
+gradients). ESS is rank-normalised split bulk ESS (Vehtari et al. 2021), and it
+reproduces that entry's xgq figures: `lp__`, `mu_delta` and `x_p_bar` read 50, 15
+and 22 per 1e6 gradients against 50, 14 and 22.
+
+### 1. Vectorised forward map: same density, 2.25x cheaper gradient
+
+`partial_sum_floor_rot_fast` (`stan/dgsn_functions.stan`) is the scalar path
+with the Legendre series summed by Clenshaw over all of an object's quadrature
+nodes at once, and `T pc` formed once per object instead of an 11 x 11 product
+at each of `J` nodes per epoch. `rot_xgq`'s model block now calls it; generated
+quantities keep the scalar path.
+
+| gate | result |
+|---|---|
+| `scripts/check_fast_forward.py`, CmdStan `log_prob`, 6 draws | max \|d lp\| 7.3e-12, relative gradient 5.6e-13 |
+| two NUTS transitions, same init, seed, metric, step | identical `lp__`: -31419.496, -31416.862 |
+
+CmdStan 2.39, `STAN_THREADS`, 4095-leapfrog transitions, 4-core 2.3 GHz Xeon:
+63.7 ms per gradient scalar, **28.3 vectorised**, 7.3 vectorised at 4 threads.
+
+### 2. The step size is set by one fixed direction, and `R` removes it
+
+The `-Hessian` of `lp` at 24 xgq draws (JAX, below), in posterior-sd units:
+
+```
+  top eigenvalue        3.9e5 +- 3%      direction d_til.1 +0.70, d_til.3 +0.67 (98.9% d_til)
+  |cos| between draws   >= 0.997 over all 24
+  second               1e4 to 6e4         z_c.1 + z_c.3, direction NOT stable (|cos| down to 0.07)
+  softest (> 0)        3e-3 to 7e-2       x_p_dev, x_s, x_psi_dev, d_dev: the traversal mode
+```
+
+`eps ~ 1/sqrt(lmax)` is 1.6e-3, and xgq adapted 1.4e-3 to 1.9e-3. Under the
+centred gauge, unlike the 2026-11-23 measurement at `hier_full`, the stiff
+direction is fixed, so a constant rotation reaches it. `R` (data that `rot_xgq`
+already reads, `R = I` in every run so far) is set block-diagonal from the
+eigenvectors of the mean `-Hessian` in each of the four slices `z_a`, `b_til`,
+`z_c`, `d_til`: orthogonal, constant Jacobian, same posterior.
+`scripts/xgq_rotation.py` builds it from a run's draws, or with `--at` from a
+directory's starts (stage 4: `xgq_scale.py`'s output); from xgq's kc8-mapped
+start it finds the same two stiff directions to |cos| 0.998 and 0.985.
+
+Screen (largest eigenvalue, posterior-sd units, median of 24 draws): `R = I`
+3.97e5; eig of `d_til` only 2.25e4; `d_til` and `z_c` 7.35e3; all four slices
+4.89e3 (max 5.05e3); whole 34-block 4.09e3; whitening by the coefficient
+posterior covariance 5.52e3.
+
+**Why the 2026-11-23 probes saw nothing.** Every probe in that entry ran with the
+step size held at the value adapted under the old metric (1.19e-3). A metric or
+rotation that removes the stiff direction pays off only through a larger step,
+which those probes did not allow.
+
+**Sampled.** Metric = variance of xgq's draws in the rotated coordinates, step
+fixed; a scan from xgq's last draw gave accept 0.99 / 0.99 / 0.92 / 0.78 at
+0.003 / 0.006 / 0.012 / 0.024 with 2047 / 1023 / 511 / 255 leapfrogs. Two runs at
+step 0.018:
+
+| | xgq | CmdStan, `R` | JAX, `R` |
+|---|---|---|---|
+| draws per chain | 489 | 116 to 150 | 600 |
+| gradients per draw | 3845 | 323 | 297 |
+| divergences | 0 | 0 | 0 |
+| max R-hat, 365 constrained parameters | 1.064 | 1.188 | **1.042** (0 > 1.05) |
+| min ESS | 69 | 15 | 93 |
+| ESS / 1e6 grad: `mu_delta` | 16 | — | **208** |
+| `a.1` (\|a.1\|) | 12 | — | 218 |
+| `d_dev.6` / `.10` / `.12` | 9 / 10 / 11 | — | 189 / 187 / 168 |
+| `b_0` | 60 | — | 522 |
+| `lp__` | 50 | — | 512 |
+| worst quantity | `d_dev.6` | `d_dev.12` | `x_psi_dev.14` (bimodal) |
+
+JAX means of those quantities sit within 0.09 xgq posterior sd of xgq's. The
+CmdStan arm was stopped short to free cores; its gains read 9 to 29x on the
+same quantities at 116 draws, R-hat not yet settled. Neither arm used Stan's own
+adaptation: `runs/xgq-R-k812-n60` (Mac, 500 + 500, adaptation on, from xgq's
+last draws, metric initialised as above) is the run that tests that.
+
+**What is left.** Object 14's two solutions (`x_psi_dev` near +2.8 and +8.0
+here) are now the slowest quantity. A Metropolis move translating that object's
+six parameters by the mean offset between its modes was accepted 1 time in 2400:
+the modes differ in shape as well as place, so a fixed translation lands off the
+typical set. Not pursued.
+
+### 3. The Grassmannian, in the centred gauge: one chart left, worth about 1.4x
+
+Under `<x> = 0`, `Psi_0` and `q_0` are free vectors, so what `rot_grass` fixed in
+the orthogonal gauge (projection, a frame dragged by its partner) is already
+absent. What remains is each mode's direction, a point of projective space,
+which `rot_xgq` reaches by normalising a std_normal vector whose radius spans
+1.4 to 3.9 (5 to 95 percent) and scales the angular curvature by 1/r^2.
+`stan/rot_xgq_chart.stan` samples the direction on a gnomonic chart about the
+posterior mean direction, density `(1 + |y|^2)^(-n/2)`, the same law: lp
+differs from `rot_xgq`'s by exactly the two restated prior terms (to 1e-11 at 16
+mapped draws), and the `(c, x) -> (-c, -x)` mirror is gone. Hessian screen:
+lmax unchanged (3.89e5 against 3.9e5), median sqrt(cond) 5793 to 4165, about
+1.4x. Recorded, not recommended over `R`; the two compose.
+
+### 4. A JAX port, for GPUs and for samplers Stan does not offer
+
+`rot_xgq`'s transformed data, constraints, model block and forward map in JAX
+(on the speed branch under `jax/`): lp agrees with Stan to 1e-11 and the gradient
+to 1e-12 at stored draws, and BlackJAX NUTS from xgq's last draws with xgq's
+metric and step reproduces its posterior (all 394 unconstrained means within
+0.18 posterior sd at about 85 draws per chain). On one CPU core a gradient costs
+4.6 to 6.6 ms against the vectorised Stan's 28.3; with `R`, a 600-draw chain
+takes 12 minutes on one core. Chains vmap, which is the route to many chains on
+a GPU; not yet measured on one.
+
+### 5. `runs/xgq-R-k812-n60`: `R` under Stan's own adaptation
+
+CmdStan `rot_xgq` (vectorised map), `R` from `scripts/xgq_rotation.py` on xgq's
+draws, starts = xgq's last draws, metric initialised to the variance of xgq's
+draws in the rotated coordinates, then 500 warmup (adaptation on, Stan's
+default windows) + 500 sampling, `max_depth 12`, one thread per chain, four
+chains on the Mac alongside other runs. Same estimator as xgq's entry, xgq at
+its 489 clean draws per chain:
+
+| | xgq | xgq-R |
+|---|---|---|
+| adapted step | 1.4e-3 to 1.9e-3 | 1.21e-2 to 1.33e-2 |
+| gradients per draw | 3845 | 502 |
+| divergences, sampling | 0 | 0 |
+| max R-hat (constrained, excl. `w_coef`) | 1.064 | 1.056 (7 > 1.05, 74 > 1.01) |
+| min ESS / 1e6 grad | 9.2 (`d_dev.6`) | 90.5 (`x_psi_dev.14`) |
+| ESS-per-gradient gain, all quantities | — | median 8.5x, min 4.0x |
+| gain on `mu_delta` / `a.1` / `x_p_bar` / `d_dev.6` / `lp__` | — | 12.2 / 11.5 / 9.5 / 13.5 / 5.8x |
+| object 14, minor-mode switches (4 chains) | 33 | 17 |
+| object 14, `x_psi` ESS / 1e6 grad | 14.8 | 96.2 |
+
+Same R-hat as xgq for 13 percent of the gradients. Wall time per chain was 3.5
+to 3.7 h (warmup 2.1 h) on shared cores, against 38 to 40 h for xgq (scalar map, also on shared cores).
+Stan's windows adapt a step 15 percent smaller than the
+hand-set 0.018 of section 2, which accounts for 502 against 297 gradients
+per draw. Object 14 crosses between its two modes about four times as
+often per gradient, and is the binding quantity. One of four chains (4) spent
+under 1 percent of its draws in the minor mode, so the minor mode's weight
+(xgq 0.145, here 0.087 pooled) is not yet measured to better than a factor of
+two by either run.
+
+### 6. `Kc = 12` (Ψ₁ at the same order as Ψ₀) with `R`: the bulk mixes, object 14 does not
+
+JAX NUTS (`jax/warm_nuts.py`, cloud), `rot_xgq` data with `Kc = 12`, `R` rebuilt
+from the `-Hessian` at the four starts (`z_c` slice now 11 wide), starts = xgq's
+last draws with `z_c` padded by four zeros, Stan-style windowed warmup of 300
+(75 | 25, 50, 100 | 50) from metric `1/diag(-H)`, then 600 draws, one chain per
+core. Two sets: `adapt_delta` 0.8 (600 draws) and 0.9 (190 to 380 draws, cut
+short by a container restart).
+
+| chain (start) | delta 0.8: step, grads/draw, div / 600 | obj 14 `x_psi_dev` | delta 0.9: step, div |
+|---|---|---|---|
+| 1 | 0.0110, 520, 10 | ~2.8, 2 switches | 0.0106, 3 / 200 |
+| 2 | 0.0106, 523, 6 | **~5.6, never left** | 0.0058, 91 / 340 (88 in the first 100), ~5.7, never left |
+| 3 | 0.0105, 527, 14 | ~2.8, 2 switches | 0.0120, 5 / 190 |
+| 4 | 0.0121, 149, **575** | ~3.6, 63 switches while divergent | 0.0092, 6 / 380 |
+
+Chains 1 to 3 at delta 0.8, everything but object 14: `lp__` ESS 357 per 1e6
+gradients (xgq at `Kc = 8`: 50), `b_0` 258, `c_bar` 153, `mu_delta` 59; max
+R-hat excluding object 14 is 1.10 (`d_dev.10`), 1.66 on object 14's
+`x_psi_dev`. Object 14's minor solution (lp about 2 nats below) is close to
+absorbing at `Kc = 12`, where at `Kc = 8` the chains crossed 2 to 18 times each,
+and the divergences sit with it: chain 2 diverges in its first 100 draws at both
+deltas, and chain 4 at delta 0.8 failed in the same way as `hier_rot` chain 1
+(step adapted on a divergent signal, short trees). The stiffest direction at
+`Kc = 12` (scaled lmax 6e3 to 1e4) mixes one `b_til` eigen-coordinate with one
+`c_dev` coordinate, so it falls outside `R`'s blocks.
+
+Reading: with `R` the cost of `Kc = 12` is no longer the bulk geometry. It is one
+object's two-solution structure, which needs a move between the modes (or a
+measured mode weight), not a longer run.
+
+### 7. `Kc = 12` with `R` and a jump move for object 14: object 14 fixed, objects 38 and 30 next
+
+`jax/modejump.py`: Metropolis-within-Gibbs move on object 14's six local
+parameters (`m_peak`; `c_dev`, `x_s`, `x_p_dev`, `x_psi_dev`, `d_dev` each along
+`S^T e_14`, so each sum stays zero), applied once after every NUTS transition.
+Proposal: equal mixture of two Laplace Gaussians (covariance x 1.3^2), each found
+by Levenberg-Marquardt ascent of the conditional from a fixed start (each
+solution's mean `t` in section 6's chains 1 and 2). The proposal depends only on
+the other parameters, so the move leaves the posterior invariant. Same data,
+starts and warmup as section 6, `adapt_delta` 0.8, 300 + 600 per chain,
+`jax/warm_nuts.py --modejump`.
+
+| chain | jumps accepted | obj 14 switches (0 to 2 in sec. 6) | obj 14 in minor solution | divergences / 600 |
+|---|---|---|---|---|
+| 1 | 241 / 900 | 34 | 0.14 | 0 |
+| 2 | 289 / 900 | 76 | 0.14 | 363 (all after draw 200) |
+| 3 | 227 / 900 | 18 | 0.02 | 12 |
+| 4 | 203 / 900 | 10 | 0.01 | 20 |
+
+Object 14 now crosses freely, including from chain 2, which started in its minor
+solution and in section 6 never left it. Overall convergence did not improve, because two
+other objects show the same kind of problem at `Kc = 12`:
+
+- **Object 38.** Chain 1 sat for all 600 draws in a second solution,
+  `x_psi_dev` about -0.4 against 3.3 in every other chain, with `lp` about 8
+  nats lower. Max R-hat 2.3 is on this object.
+- **Object 30.** Chain 2 drifted at draw about 200 from `x_psi_dev` about 13.6 to
+  18 to 19, and from then on 77 to 97 of every 100 draws were divergent. The
+  divergences track that region, not object 14 (82 of its 87 minor-solution
+  draws fall after draw 200).
+
+Reading: at `Kc = 12` the multimodality is per object and not confined to object
+14. A per-object move would need to find every object's solutions rather
+than use two known starts for one object. Object 30's drift is a separate,
+divergent region at large `x_psi`, and that is a geometry problem, not a
+labelling one. It is the model's box: at the divergent draws object 30's `x_psi_dev` has median 19.1
+and max 20.0, against the `uniform(-20, 20)` wall on the deviations (median 14.0 at the clean draws).
+`rot_xgq.stan`'s comment that "neither wall has been approached" holds at `Kc = 8` (|x_psi| to 9.6) and
+fails at `Kc = 12`, consistent with the amplitude spread doubling from `Kc` 8 to 12 (2026-12-01).
+
+### 8. `Kc = 12` with the jump on every object (`jax/modejump_all.py`): 14 and 38 mix, 59 is coupled to the globals
+
+The per-object move runs every second link. For each object, its proposal is a mixture of
+Laplace Gaussians from three fixed starts. The starts are the object's mean over sections 6
+and 7, with `x_psi_dev` offset by -5, 0 and +5. They are fitted in one batched
+Levenberg-Marquardt pass on the separable per-object density (that object's likelihood, the
+`d_dev` prior, and the `m_peak` Jacobian). Acceptance uses the exact `logp`. About 25 percent
+of object moves were accepted. Two chains were lost to an out-of-memory kill at 410 and 380
+draws, caused by a diagnostic run beside them; all four are compared at 370 draws.
+
+- Object 14 is in the minor solution 0.01 to 0.21 of the time per chain, and object 38 0 to
+  0.06. Neither is stuck any more.
+- Max R-hat is 1.57, now on **object 59**: chain 2 holds `x_psi_dev` near 3.6 throughout,
+  chains 1 and 4 switch once from 1.2 to 3.6, and chain 3 stays at 1.1. The conditional of
+  object 59's six parameters given the rest has two peaks, at `x_psi_dev` 1.0 to 1.6 and 3.9.
+  Their relative height depends on the globals: at a chain-3 state the upper peak is 1.25
+  nats lower, and at a chain-2 state it is 18.5 nats higher. At the chain-3 state, 45 sweeps
+  of the move with 12 or 30 Newton iterations and three or five starts made no jump. A
+  per-object move cannot reach a solution whose weight is set by slowly moving globals.
+- Object 30 again drifted to the `x_psi_dev` wall in chain 4 (202 of its 370 draws were
+  divergent, with `x_psi_dev.30` at median 19.1 at the divergences).
+- ESS per 1e6 gradients over the four chains: `lp__` 87, `b_0` 223, `mu_delta` 13, `c_bar`
+  24. `mu_delta`'s chain means are 0.73 to 1.13, with posterior sd 0.24.
+
+Next: the `x_psi_dev` box widened to +-50 (Alex, 2026-12-03), with the same move.
+
+### 9. `Kc = 12`, jump on every object, second seed set (the intended `x_psi_dev` box of +-50 did NOT take effect)
+
+**Correction 2026-12-04.** `jax/dgsn_jax.py`'s `build` did not copy `xpsi_box` from the data into the transformed data, so `make_logp` fell back to 20 and this run had the same +-20 wall as section 8: it is section 8 with new seeds. Object 30 still reached 20.0 (chain 2). The paragraph below on object 30 is withdrawn; the object 59 reading stands. Fixed in `build`; checked: with `xpsi_box = 50`, `lp` at object 30's `x_psi_dev` = 19, 21, 25 (others fixed) reads -31372.1, -31380.8, -31431.2, against -31372.1, -inf, -inf at 20.
+
+
+Same setup as section 8 (wall effectively +-20, see the correction above), new seeds. 300 + 600 per chain.
+
+- ~~**Object 30.** It is data-bounded inside the wider box:~~ (withdrawn, wall was still 20): median 13.5 to 14.0, 90th percentile 16.6 to 17.2, max 19.3 to 20.0. Divergences are 17 to 36 per 600 draws, against 202 to 575 in a chain that reached the wall in sections 6 to 8.
+- **Objects 14 and 38.** Both still mix (object 14 in its minor solution 0 to 0.18 of the time per chain).
+- **Object 59.** It is the only blocker. Max R-hat 1.54 sits on its six parameters. Every switch went the same way, from `x_psi_dev` about 1.2 to about 3.6: chain 1 once (at draw ~200), chain 3 once (~350), chain 2 always high, chain 4 always low. Mean `lp__` is 6 to 10 nats higher in the high solution in the same chain. So the low solution is a metastable state inherited from the `Kc = 8` starts, not a second posterior mode of comparable weight.
+- **Excluding the low solution.** Over the last 200 draws of chains 1 to 3, all in the high solution, max R-hat is 1.22 (`x_p_dev.60`, 53 > 1.05). That is too short to call converged.
+- **ESS per 1e6 gradients (all four chains).** `lp__` 50, `b_0` 371, `c_bar` 86, `mu_delta` 20, `x_psi_dev.14` 73.
+
+Next: 4 x 1000 draws continuing from the high solution (chains 1 to 3's final states, and an earlier chain-2 state), each with its chain's adapted metric and step, no warmup, same move (`warm_nuts.py --warmup 0 --adapt-from`).
+
+### 10. `Kc = 12` continued 810 draws per chain (wall still +-20): three chains converge, one is held in object 59's low solution
+
+Continuation of section 9 (`warm_nuts.py --warmup 0 --adapt-from`, jump on every object, the
+same effective +-20 wall). Chain 1 started from a state with object 59 in its low solution
+(`x_psi_dev` about 1.2). The other three started in the high solution (about 3.6).
+
+- Chain 1 stayed in the low solution for all 810 draws, with mean `lp__` -31399 against
+  -31388 to -31390 in the others. No chain in sections 8 to 10 has gone from high to low.
+- **Chains 2 to 4, 810 draws each, 486 gradients per draw:** max R-hat **1.094** (`x_psi_dev.28`,
+  the only parameter above 1.05; 18 above 1.01), min ESS 22. Object 28 also left an early
+  transient at -7.4 to -6.1 for -4.5 within the first 100 to 200 draws, and those draws are
+  included. ESS per 1e6 gradients: `lp__` 570, `mu_delta` 238, `b_0` 351, `c_bar` 533,
+  `x_psi_dev.14` 178, `x_psi_dev.59` 579. Against xgq at `Kc = 8` (50 and 15 on `lp__` and
+  `mu_delta`), that is 11x and 16x.
+- Divergences: 34 to 51 per chain, about 5 percent. Object 30 reached 19.6 to 19.9 in every chain.
+- Reading: at `Kc = 12` the posterior is one solution with metastable side states inherited
+  from the `Kc = 8` starts (objects 59 and 28). The low state is about 11 nats below, so its
+  posterior weight is negligible unless its volume is far larger.
+
+Next (running): 4 x 1000 draws with the +-50 wall actually applied, from chains 2 to 4's states.
+
+### 11. `Kc = 12` with the +-50 wall applied: object 30 needs it, object 59's two states are both real
+
+4 x 1000 draws from section 10's chains 2 to 4 (three in object 59's high state, plus one
+earlier chain-2 state), jump on every object, `xpsi_box = 50` (checked effective),
+`--adapt-from`, 524 gradients per draw, 2.09M gradients in total.
+
+- **Divergences: 14 in 4000 draws** (sections 6 to 10: 5 percent and up).
+- **Object 30's `x_psi_dev` goes past the old wall.** Per chain: median 14.9 to 17.8, 99th
+  percentile 23.9 to 25.5, max 25.8 to 28.4. The +-20 wall truncated real posterior mass at
+  `Kc = 12`, and the divergences in sections 6 to 10 were that truncation.
+- **Object 59: high to low happens too.** Chain 4 started high and went low at about draw 250,
+  then switched 11 times in all and spent 0.24 of its draws high. `lp__` in the low state is
+  about 10 nats lower, but the state is not negligible, so it is a second solution of real
+  weight. Section 10's "leftover" reading is withdrawn.
+- Max R-hat 1.315 (object 59, then `d_dev.7` 1.16), 51 above 1.05. ESS per 1e6 gradients:
+  `lp__` 43, `mu_delta` 50, `b_0` 284, `c_bar` 210, minimum 4.9.
+
+Reading: with `R`, the per-object jump and a wide enough wall, everything at `Kc = 12` mixes
+except one slow switch. That switch moves object 59 together with the globals (`mu_delta`,
+`d_dev.7`), at about one transition per several hundred draws per chain. A per-object move
+cannot make it, because object 59's preferred solution is set by the globals (section 8).
+It needs a joint move (object 59 with the globals) or tempering. If `Kc = 12` is adopted,
+the `x_psi_dev` wall in `rot_xgq.stan` must widen (to 40 or more): at 20 it binds.
+
 ## 2026-12-04 — the validation sample out of sample, at the K = 8 globals
 
 `runs/oos-xgq-R-k812-n60` (gitignored; a copy is kept outside the repository).
