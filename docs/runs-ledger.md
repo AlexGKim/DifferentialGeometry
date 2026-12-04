@@ -3753,3 +3753,23 @@ call it converged. The posterior is different, because this is a different model
 moves to the solution the Gaussian rejected, object 14's two solutions become nearly equal, and
 object 30's `x_psi_dev` median rises from about 15 to 19.6 (max 24.8 to 28.6, so the +-50 wall
 is still needed). Mean `lp__` differs from the Gaussian's by definition and is not comparable.
+
+### 14. `Kc = 12` with Student-t (`nu = 4`) measurement errors, no jump moves: best mixing of any `Kc = 12` run
+
+Same as section 13 with `nu = 4`. 300 + 600 per chain, 0 divergences (warmup 17 to 27 per
+chain), 480 to 519 gradients per draw.
+
+- Max R-hat **1.069** (`x_psi_dev.38`), only 2 above 1.05 and 47 above 1.01, from the `Kc = 8`
+  starts with no jump move.
+- ESS per 1e6 gradients: `lp__` 598, `mu_delta` 250, `b_0` 429, `c_bar` 747, `x_psi_dev.59`
+  1545. Against xgq at `Kc = 8` (`lp__` 50, `mu_delta` 15), that is 12x and 17x.
+- Solution crossings per chain: object 14 234 to 245, object 38 55 to 68, object 59 18 to 41.
+  Fractions per chain: object 14 upper 0.54 to 0.59; object 59 upper 0.02 to 0.04; object 38
+  lower 0.64 to 0.86, which is the slowest quantity and the max R-hat.
+- Object 30's `x_psi_dev`: median 19.5 to 19.8, max 24.0 to 26.7. The +-50 wall is needed.
+
+Compared with Cauchy (section 13), the object fractions are close (object 38 is less
+lopsided), with fewer `x_s` R-hat problems and about 5x better `lp__` ESS per gradient. Both
+change the posterior relative to the Gaussian in the same direction. Whether the early-rise
+residuals that the heavy tail discounts are photometric outliers or model misfit is not settled
+by this test.
