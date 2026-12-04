@@ -115,7 +115,7 @@ def object_mag(run, i, rows, p0):
     return np.array([np.interp(p0[k], p, o["mag_g"][k]) for k in range(len(rows))])
 
 
-def ml_sigma(Y, spv2):
+def ml_sigma(Y, spv2, extra=None):
     """ML of N(M_i - beta . X_i | M0, sigma^2 + e_i^2 + spv2_i).
 
     Y is (objects, draws, 1 + k): M and k covariates, the draws of one copy.
@@ -125,6 +125,8 @@ def ml_sigma(Y, spv2):
     k = Y.shape[2] - 1
     mean = Y.mean(1)
     C = np.einsum("ndi,ndj->nij", Y - mean[:, None], Y - mean[:, None]) / Y.shape[1]
+    if extra is not None:                # (objects, 1 + k, 1 + k), e.g. the shared SFD error
+        C = C + extra
 
     def nll(t):
         w = np.concatenate([[1.0], -t[2:]])
@@ -156,6 +158,14 @@ def main():
     ap.add_argument("--table", required=True)
     ap.add_argument("--bandpass-g", default=None, help="two-column wavelength [A], transmission")
     ap.add_argument("--bandpass-r", default=None, help="the same for ZTF r")
+    ap.add_argument("--R-g-p0", type=float, default=None,
+                    help="A_g / E(B-V)_SFD for the SN spectrum at the kappa = 0 phase; "
+                         "overrides the 7000 K synthesis for M_g")
+    ap.add_argument("--R-gr", type=float, default=None,
+                    help="(R_g - R_r) at g maximum for the SN spectrum; overrides it for colr")
+    ap.add_argument("--sigma-E-frac", type=float, default=0.0,
+                    help="fractional SFD error on E(B-V), carried as a variance correlated "
+                         "between M_g and colr (the DR2 table's mwebv_err is zero)")
     ap.add_argument("--vpec", nargs="*", type=float, default=[150.0, 250.0, 300.0])
     ap.add_argument("--per-copy", type=int, default=10, help="local draws per copy used")
     ap.add_argument("--omega-m", type=float, default=0.3)
@@ -177,6 +187,11 @@ def main():
         mw_note = f"R_g = {Rg:.3f}, R_r = {Rr:.3f} (SF11 scale, calibration {cal:.4f})"
     else:
         Rg, Rr, mw_note = 0.0, 0.0, "Milky Way extinction NOT removed (no --bandpass-g/-r)"
+    if args.R_g_p0 is not None or args.R_gr is not None:
+        Rg = args.R_g_p0 if args.R_g_p0 is not None else Rg
+        Rr = Rg - args.R_gr if args.R_gr is not None else Rr
+        mw_note += f"; used R_g(p0) = {Rg:.3f}, R_g - R_r = {Rg - Rr:.3f} (given)"
+    mw_note += f"; sigma_E = {args.sigma_E_frac:.2f} E"
     print(mw_note)
 
     # copies: rows sharing a training draw
@@ -232,7 +247,14 @@ def main():
             sig = []
             for j in range(nc):
                 Y = np.stack([M[:, cid == j]] + [x[:, cid == j] for x in X], axis=2)
-                sig.append(ml_sigma(Y, spv2))
+                # the same E enters M_g (R_g) and colr0 (R_g - R_r): one correlated term
+                gE = np.zeros((len(keep), Y.shape[2]))
+                gE[:, 0] = Rg
+                if X and X[0] is col0:
+                    gE[:, 1] = Rg - Rr
+                sE = args.sigma_E_frac * ebv
+                extra = (sE ** 2)[:, None, None] * gE[:, :, None] * gE[:, None, :]
+                sig.append(ml_sigma(Y, spv2, extra))
             M0 = np.array([q[0] for q in sig])
             sg = np.array([q[1] for q in sig])
             es = np.array([q[2] for q in sig])
