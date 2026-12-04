@@ -78,7 +78,8 @@ def build(d):
               dt=D['dt'][idx], f=D['f'][idx], sig_f=D['sig_f'][idx], isg=(band[idx] == 1), bidx=band[idx] - 1,
               sn_id=sn_id, fdt=D['dt'], ff=D['f'], fsig=D['sig_f'], fisg=(band == 1), fbidx=band - 1,
               z=D['z'], delta=d['delta'], delta_p=d['delta_p'], pmin=pmin, pmax=pmax, smin=d['smin'], smax=d['smax'],
-              eps=eps, eps_t=d['eps_t'], eps_s=d['eps_s'], zp=d['zp'], d_sd=d['d_sd'], Ka=d['Ka'], Kc=d['Kc'])
+              eps=eps, eps_t=d['eps_t'], eps_s=d['eps_s'], zp=d['zp'], d_sd=d['d_sd'], Ka=d['Ka'], Kc=d['Kc'],
+              xpsi_box=float(d.get('xpsi_box', 20.0)))
     return T_
 
 # ---------------- forward map (jax) ----------------

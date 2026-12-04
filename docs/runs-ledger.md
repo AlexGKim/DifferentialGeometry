@@ -3640,11 +3640,14 @@ draws, caused by a diagnostic run beside them; all four are compared at 370 draw
 
 Next: the `x_psi_dev` box widened to +-50 (Alex, 2026-12-03), with the same move.
 
-### 9. `Kc = 12`, `x_psi_dev` box widened to +-50, jump on every object: the wall was object 30's problem, and object 59's low solution is a leftover from `Kc = 8`
+### 9. `Kc = 12`, jump on every object, second seed set (the intended `x_psi_dev` box of +-50 did NOT take effect)
 
-Same setup as section 8, with `|x_psi_dev| <= 50` (JAX `xpsi_box`; `rot_xgq.stan` keeps 20). 300 + 600 per chain.
+**Correction 2026-12-04.** `jax/dgsn_jax.py`'s `build` did not copy `xpsi_box` from the data into the transformed data, so `make_logp` fell back to 20 and this run had the same +-20 wall as section 8: it is section 8 with new seeds. Object 30 still reached 20.0 (chain 2). The paragraph below on object 30 is withdrawn; the object 59 reading stands. Fixed in `build`; checked: with `xpsi_box = 50`, `lp` at object 30's `x_psi_dev` = 19, 21, 25 (others fixed) reads -31372.1, -31380.8, -31431.2, against -31372.1, -inf, -inf at 20.
 
-- **Object 30.** It is data-bounded inside the wider box: median 13.5 to 14.0, 90th percentile 16.6 to 17.2, max 19.3 to 20.0. Divergences are 17 to 36 per 600 draws, against 202 to 575 in a chain that reached the wall in sections 6 to 8.
+
+Same setup as section 8 (wall effectively +-20, see the correction above), new seeds. 300 + 600 per chain.
+
+- ~~**Object 30.** It is data-bounded inside the wider box:~~ (withdrawn, wall was still 20): median 13.5 to 14.0, 90th percentile 16.6 to 17.2, max 19.3 to 20.0. Divergences are 17 to 36 per 600 draws, against 202 to 575 in a chain that reached the wall in sections 6 to 8.
 - **Objects 14 and 38.** Both still mix (object 14 in its minor solution 0 to 0.18 of the time per chain).
 - **Object 59.** It is the only blocker. Max R-hat 1.54 sits on its six parameters. Every switch went the same way, from `x_psi_dev` about 1.2 to about 3.6: chain 1 once (at draw ~200), chain 3 once (~350), chain 2 always high, chain 4 always low. Mean `lp__` is 6 to 10 nats higher in the high solution in the same chain. So the low solution is a metastable state inherited from the `Kc = 8` starts, not a second posterior mode of comparable weight.
 - **Excluding the low solution.** Over the last 200 draws of chains 1 to 3, all in the high solution, max R-hat is 1.22 (`x_p_dev.60`, 53 > 1.05). That is too short to call converged.
