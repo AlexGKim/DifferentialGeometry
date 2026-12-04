@@ -50,6 +50,7 @@ stan/single_sn.stan        one supernova, six parameters, globals as data
 stan/rot_xgq.stan          the full hierarchical model, centred gauge: the program of record
 stan/hier_rot.stan         the same posterior in the orthogonal gauge, kept for comparison
 scripts/xgq_scale.py       carries a rot_xgq run's metric and draws to a larger sample
+scripts/viz_fit.py         figures of a finished fit from its run directory (src/dgsn/viz/, stan/viz_rot.stan)
 src/dgsn/stan/             constants of the note (data.py); compile-once drivers (run.py)
 src/dgsn/salt/             SALT2 and Hsiao synthesis (tracks.py); the global functions from SALT2 (globals.py)
 src/dgsn/data/             selection and counts (sample.py); the likelihood epoch set (epochs.py)

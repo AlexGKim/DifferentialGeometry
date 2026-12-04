@@ -3699,3 +3699,100 @@ except one slow switch. That switch moves object 59 together with the globals (`
 cannot make it, because object 59's preferred solution is set by the globals (section 8).
 It needs a joint move (object 59 with the globals) or tempering. If `Kc = 12` is adopted,
 the `x_psi_dev` wall in `rot_xgq.stan` must widen (to 40 or more): at 20 it binds.
+
+## 2026-12-04 — the validation sample out of sample, at the K = 8 globals
+
+`runs/oos-xgq-R-k812-n60` (gitignored; a copy is kept outside the repository).
+The 110 objects of `training_split()`'s validation set, none of them in the
+training run's 60, each fitted by `stan/rot_oos.stan` at 40 stored draws of
+`xgq-R-k812-n60` (10 per chain), the globals held fixed and the traversal anchor
+rebuilt from the training epochs: the cut posterior, the object never acting on
+the globals. `scripts/oos_fit.py --G 40 --samples 10 --warmup 120`: 1600 draws
+per object, 10166 s on four cloud cores.
+
+**The harness first.** At the training run's own parameters `rot_oos` gives the
+same `ll_sn`, `chi2_sn` and `resid_z` as `rot_xgq` to 1e-13, and `viz_rot.stan`
+with the anchor passed as `anc_*` reproduces `rot_oos`'s `resid_z` to 2e-9.
+Training objects 1, 14, 30 and 50 refitted out of sample
+(`runs/oos-check-k812`, `scripts/oos_check_train.py`) land within 0.23 training
+sd of their training means on every local, with widths 0.90 to 1.06 of the
+training ones; object 14's `x_psi` is 1.24 wider, its second solution.
+
+**The fits.** No divergences; worst R-hat across chains 1.024; no copy at the
+`x_p` or `x_psi` wall (largest |x| below 15); posterior `delta_t - mu_delta`
+mean 0.06, sd 0.63 d. Standardised residuals of the held-out epochs are flat in
+phase and arclength with binned rms 0.8 to 1.3, as in training.
+
+**A far solution in Delta t.** The per-object density has optima where Delta t
+moves the data out of the phase window, the taper then dropping each departed
+epoch's chi2 *and* its log V, which outweighs N(0, 3 d). The starts are placed at
+Delta t = 0 and optima beyond 3 d_sd are discarded, as training's SALT2-placed
+starts never reach them. Two of 110 have one: ZTF18abuqugw (+22.4 d, 444 nats
+above the kept optimum, 96 percent of epochs tapered) and ZTF19aathcvn (-59.4 d,
+1141 nats). ZTF18abuqugw's kept solution is itself poor: Delta t +5.4 d with 13
+percent of epochs tapered, x_s 1.5 below every other object. The likelihood
+rewards leaving the window; the d prior is what holds it.
+
+**Against SALT2, downstream.** Pearson r with catalogue x1: x_s +0.05, x_p
+-0.75, x_psi +0.28; model colour with catalogue c +0.84 (n = 110).
+
+**Absolute g at the kappa zero.** `scripts/oos_dispersion.py`. The mean track's
+zero of kappa in [+10, +20] d is +16.71 d (16-84 percent +16.55 to +16.89 over
+the 40 copies, one zero in every copy). mu(z) flat LambdaCDM Om = 0.3; Milky Way
+R_g = 3.267, R_r = 2.204 synthesised for the P48 curves on SF11's scale (F99,
+R_V = 3.1, 7000 K, x 0.86, x 1.0408 so that Bessell B, V reproduce SF11's
+Landolt values); the model colour de-reddened by (R_g - R_r) E(B-V). ML intrinsic
+sigma with per-object posterior and peculiar-velocity errors, median over
+copies (stat error; spread over copies), at v_pec = 250 km/s:
+
+| standardised on            | sigma_int | stat  | globals |
+|----------------------------|-----------|-------|---------|
+| nothing                    | 0.649     | 0.044 | 0.007   |
+| colour (beta 2.64)         | 0.391     | 0.028 | 0.009   |
+| colour, x_p                | 0.295     | 0.023 | 0.011   |
+| colour, x_p, x_psi         | 0.294     | 0.022 | 0.010   |
+
+v_pec 150 to 300 km/s moves these by under 0.003. Robust (MAD) sd of the
+colour + x_p residuals 0.25; two objects are 1.3 to 1.5 mag bright,
+ZTF19aafmfxg (91T) and ZTF18abuqugw (above); without |r| > 0.6 (4 objects) the sd
+is 0.24. The residuals still correlate with catalogue x1 (-0.35) and with z
+(-0.29). Not 0.14: at this phase and K the model's own parameters standardise to
+about 0.29, and the statistical error at N = 110 is 0.022, close to
+sigma / sqrt(2N).
+
+Addendum, same day. **x_s and x1.** x_s alone does not follow catalogue x1
+(r = 0.05), but each object's ln ds/dp at fixed phase does: -0.81 at -12 d, -0.85
+at -6 d, +0.68 at 0 d, -0.84 at +6 d, -0.72 at +20 d, and arclength travelled
+from -12 to +30 d -0.89. x_s is the log speed against an anchor averaged over
+epochs on both sides of peak, where a time stretch moves the speed in opposite
+directions; x1 regressed on (x_s, x_p) gives r = 0.85, x_s and x_p themselves
+correlated -0.54. Adding x_s to the standardisation: colour + x_s + x_p 0.245
+(0.019); without ZTF18abuqugw colour + x_p 0.259 and colour + x_s + x_p 0.243.
+SALT2 Tripp on the same 110 (catalogue x0, x1, c with covariance; same mu, v_pec
+and estimator): 0.212 (0.017), alpha 0.117, beta 3.05; colour only 0.244; robust
+0.19. SALT2's residuals correlate with z at -0.29 as ours do, and the two sets of
+residuals with each other at 0.61.
+
+Addendum, same day. **Milky Way coefficients from the model itself.** The
+reddening applied to each model quantity, measured by reddening the floors'
+templates and refitting (F99, R_V = 3.1, x 0.86): colour R_g - R_r = 1.03 (0.02),
+m_peak R_g = 3.17, m_g at the kappa zero 3.16 (0.01). With the additional
+x 1.0408 Bessell-to-Landolt calibration used above these become about 3.29 and
+1.07. Decided the same day: no 1.0408 factor; the SF11 recipe applied to the
+ZTF bandpasses themselves, 3.16 and 1.03, now `oos_dispersion.py`'s defaults.
+The direct column is the final table and supersedes the 3.267 / 2.204 numbers
+above (which differ by under 0.001).
+`oos_dispersion.py --R-g-p0 --R-gr`, v_pec = 250 km/s:
+
+| standardised on          | 3.16 / 1.03 (final) | 3.29 / 1.07 |
+|--------------------------|-------------|-------------|
+| nothing                  | 0.649       | 0.649       |
+| colour                   | 0.391       | 0.391       |
+| colour, x_p              | 0.296       | 0.295       |
+| colour, x_p, x_psi       | 0.294       | 0.294       |
+| colour, x_s, x_p         | 0.245       | 0.244       |
+| colour, x_s, x_p, x_psi  | 0.245       | 0.244       |
+
+colour, x_s, x_p on the direct scale: stat 0.019, spread over globals 0.008.
+DR2's mwebv_err is zero throughout; a correlated SFD error of 16 percent of E
+moves sigma_int by about 0.001. Outputs `dispersion` (final, = `dispersion-Rg3.16`), `dispersion-Rg3.29`.
