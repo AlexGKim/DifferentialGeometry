@@ -3675,3 +3675,27 @@ same effective +-20 wall). Chain 1 started from a state with object 59 in its lo
   posterior weight is negligible unless its volume is far larger.
 
 Next (running): 4 x 1000 draws with the +-50 wall actually applied, from chains 2 to 4's states.
+
+### 11. `Kc = 12` with the +-50 wall applied: object 30 needs it, object 59's two states are both real
+
+4 x 1000 draws from section 10's chains 2 to 4 (three in object 59's high state, plus one
+earlier chain-2 state), jump on every object, `xpsi_box = 50` (checked effective),
+`--adapt-from`, 524 gradients per draw, 2.09M gradients in total.
+
+- **Divergences: 14 in 4000 draws** (sections 6 to 10: 5 percent and up).
+- **Object 30's `x_psi_dev` goes past the old wall.** Per chain: median 14.9 to 17.8, 99th
+  percentile 23.9 to 25.5, max 25.8 to 28.4. The +-20 wall truncated real posterior mass at
+  `Kc = 12`, and the divergences in sections 6 to 10 were that truncation.
+- **Object 59: high to low happens too.** Chain 4 started high and went low at about draw 250,
+  then switched 11 times in all and spent 0.24 of its draws high. `lp__` in the low state is
+  about 10 nats lower, but the state is not negligible, so it is a second solution of real
+  weight. Section 10's "leftover" reading is withdrawn.
+- Max R-hat 1.315 (object 59, then `d_dev.7` 1.16), 51 above 1.05. ESS per 1e6 gradients:
+  `lp__` 43, `mu_delta` 50, `b_0` 284, `c_bar` 210, minimum 4.9.
+
+Reading: with `R`, the per-object jump and a wide enough wall, everything at `Kc = 12` mixes
+except one slow switch. That switch moves object 59 together with the globals (`mu_delta`,
+`d_dev.7`), at about one transition per several hundred draws per chain. A per-object move
+cannot make it, because object 59's preferred solution is set by the globals (section 8).
+It needs a joint move (object 59 with the globals) or tempering. If `Kc = 12` is adopted,
+the `x_psi_dev` wall in `rot_xgq.stan` must widen (to 40 or more): at 20 it binds.
