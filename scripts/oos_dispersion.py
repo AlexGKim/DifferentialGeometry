@@ -13,8 +13,7 @@ Per copy (one training draw of the globals):
           bandpass, no K-correction: z < 0.05), through the same program at the
           copy's own local draws;
   M_g     m_g - mu(z) - R_g E(B-V)_SFD, mu in flat LambdaCDM (Om = 0.3, H0 = 70;
-          H0 only moves the zero point), R_g the SF11 coefficient synthesised
-          for ZTF g (below);
+          H0 only moves the zero point), R_g the coefficient for ZTF g (below);
   sigma   maximum likelihood of N(M_i | M0, sigma^2 + e_i^2 + s_pv,i^2), e_i the
           object's posterior sd within the copy, s_pv,i = (5/ln 10) v_pec / (c z).
 
@@ -28,12 +27,12 @@ M0 and sigma, and each object's error is the within-copy variance of
 M - beta . X, so covariate errors and their correlation with M are carried.
 The catalogue's SALT2 parameters never enter.
 
-R_g.  Schlafly & Finkbeiner (2011) coefficients are A_b / E(B-V)_SFD on the raw
-SFD map: F99 at R_V = 3.1 on a 7000 K source, times 0.86.  The same synthesis
-on Bessell B and V here gives 3.478 and 2.638 against SF11's Landolt 3.626 and
-2.742, so the ZTF value is scaled by their mean ratio (``--sf11-cal``), and
-that scale is a systematic of about 0.5 percent between B and V.  Without
---bandpass-g the Milky Way term is left out and the result says so.
+R_g.  The SF11 recipe applied to the ZTF bandpasses themselves: F99 at
+R_V = 3.1, times 0.86, per unit raw SFD E(B-V), with no Bessell-to-Landolt
+rescaling.  Defaults are the coefficients measured for this model's own
+quantities by reddening the floors' SN templates and refitting: 3.16 for m_g
+at the kappa zero and 1.03 for colr.  --synth uses a 7000 K blackbody on
+--bandpass-g/-r instead; --no-mw leaves the Milky Way in.
 """
 
 from __future__ import annotations
@@ -53,7 +52,6 @@ from dgsn.viz import run as R  # noqa: E402
 from dgsn.viz.forward import evaluate  # noqa: E402
 
 C_KMS = 299792.458
-BV_SF11 = {"bessellb": 3.626, "bessellv": 2.742}     # SF11 Table 6, Landolt B, V at R_V = 3.1
 
 
 def synth_R(wave, trans, T=7000.0, rv=3.1, ebv=0.01) -> float:
@@ -69,15 +67,9 @@ def synth_R(wave, trans, T=7000.0, rv=3.1, ebv=0.01) -> float:
                                  / np.trapezoid(F * t * w, w)) / ebv)
 
 
-def sf11_R(wave, trans) -> tuple[float, float]:
-    """SF11-scale coefficient for a bandpass, and the calibration factor used."""
-    import sncosmo
-    cal = []
-    for b, ref in BV_SF11.items():
-        bp = sncosmo.get_bandpass(b)
-        cal.append(ref / (0.86 * synth_R(bp.wave, bp.trans)))
-    k = float(np.mean(cal))
-    return 0.86 * k * synth_R(wave, trans), k
+def sf11_R(wave, trans) -> float:
+    """SF11 recipe on a bandpass: F99 at R_V = 3.1 on a 7000 K blackbody, x 0.86."""
+    return 0.86 * synth_R(wave, trans)
 
 
 def kappa_zero(run, rows, lo=10.0, hi=20.0):
@@ -158,11 +150,14 @@ def main():
     ap.add_argument("--table", required=True)
     ap.add_argument("--bandpass-g", default=None, help="two-column wavelength [A], transmission")
     ap.add_argument("--bandpass-r", default=None, help="the same for ZTF r")
-    ap.add_argument("--R-g-p0", type=float, default=None,
-                    help="A_g / E(B-V)_SFD for the SN spectrum at the kappa = 0 phase; "
-                         "overrides the 7000 K synthesis for M_g")
-    ap.add_argument("--R-gr", type=float, default=None,
-                    help="(R_g - R_r) at g maximum for the SN spectrum; overrides it for colr")
+    ap.add_argument("--R-g-p0", type=float, default=3.16,
+                    help="A_g / E(B-V)_SFD for the SN spectrum at the kappa = 0 phase "
+                         "(F99 x 0.86 on the P48 g curve, measured on the model's own fit)")
+    ap.add_argument("--R-gr", type=float, default=1.03,
+                    help="(R_g - R_r) / E(B-V)_SFD carried by colr, measured the same way")
+    ap.add_argument("--synth", action="store_true",
+                    help="use the 7000 K blackbody synthesis on --bandpass-g/-r instead")
+    ap.add_argument("--no-mw", action="store_true", help="leave Milky Way extinction in")
     ap.add_argument("--sigma-E-frac", type=float, default=0.0,
                     help="fractional SFD error on E(B-V), carried as a variance correlated "
                          "between M_g and colr (the DR2 table's mwebv_err is zero)")
@@ -179,18 +174,17 @@ def main():
     out = Path(args.run) / "dispersion"
     out.mkdir(exist_ok=True)
 
-    if args.bandpass_g and args.bandpass_r:
+    if args.no_mw:
+        Rg, Rr, mw_note = 0.0, 0.0, "Milky Way extinction NOT removed (--no-mw)"
+    elif args.synth:
         w, t = np.loadtxt(args.bandpass_g, unpack=True)[:2]
-        Rg, cal = sf11_R(w, t)
+        Rg = sf11_R(w, t)
         w, t = np.loadtxt(args.bandpass_r, unpack=True)[:2]
-        Rr, _ = sf11_R(w, t)
-        mw_note = f"R_g = {Rg:.3f}, R_r = {Rr:.3f} (SF11 scale, calibration {cal:.4f})"
+        Rr = sf11_R(w, t)
+        mw_note = f"R_g = {Rg:.3f}, R_r = {Rr:.3f} (F99 x 0.86, 7000 K blackbody)"
     else:
-        Rg, Rr, mw_note = 0.0, 0.0, "Milky Way extinction NOT removed (no --bandpass-g/-r)"
-    if args.R_g_p0 is not None or args.R_gr is not None:
-        Rg = args.R_g_p0 if args.R_g_p0 is not None else Rg
-        Rr = Rg - args.R_gr if args.R_gr is not None else Rr
-        mw_note += f"; used R_g(p0) = {Rg:.3f}, R_g - R_r = {Rg - Rr:.3f} (given)"
+        Rg, Rr = args.R_g_p0, args.R_g_p0 - args.R_gr
+        mw_note = f"R_g(p0) = {Rg:.3f}, R_g - R_r = {Rg - Rr:.3f} (F99 x 0.86, SN spectrum)"
     mw_note += f"; sigma_E = {args.sigma_E_frac:.2f} E"
     print(mw_note)
 
