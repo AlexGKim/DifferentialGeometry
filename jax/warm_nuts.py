@@ -10,7 +10,7 @@ ap = argparse.ArgumentParser()
 ap.add_argument('--data', required=True); ap.add_argument('--init', required=True)
 ap.add_argument('--warmup', type=int, default=300); ap.add_argument('--draws', type=int, default=600)
 ap.add_argument('--max-depth', type=int, default=12); ap.add_argument('--seed', type=int, default=1)
-ap.add_argument('--out', required=True); ap.add_argument('--delta', type=float, default=0.8); ap.add_argument('--modejump', default=None); ap.add_argument('--jumpall', default=None); ap.add_argument('--jump-every', type=int, default=2); ap.add_argument('--adapt-from', default=None)
+ap.add_argument('--out', required=True); ap.add_argument('--delta', type=float, default=0.8); ap.add_argument('--modejump', default=None); ap.add_argument('--jumpall', default=None); ap.add_argument('--jump-every', type=int, default=2); ap.add_argument('--adapt-from', default=None); ap.add_argument('--tag', default='')
 A = ap.parse_args(); os.makedirs(A.out, exist_ok=True)
 TD = build(json.load(open(A.data))); logp, constrain, dim = make_logp(TD)
 PREV = None
