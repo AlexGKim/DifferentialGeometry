@@ -713,7 +713,7 @@ The posterior is sampled with the no-U-turn Hamiltonian Monte Carlo sampler
 \citep{Carpenter2017}, whose forward map is that of Section~\ref{sec:staging} and is
 checked against closed forms and against finite differences of its own log density.
 Sampling may run on any implementation that is faster, provided its log density matches
-the \texttt{Stan} program's to $10^{-9}$ at stored draws; at present that is a port to
+the \texttt{Stan} program's to $10^{-12}$ relative at stored draws; at present that is a port to
 \texttt{JAX} \citep{2021ascl.soft11002B} sampled with \texttt{BlackJAX}
 \citep{2024arXiv240210797C}, using \texttt{Stan}'s windowed warmup. Global coefficients, per-supernova parameters and the hyperparameters below
 are sampled jointly: $2K_{\psi} + 2K_{q} - 4$ coefficients, six parameters for each
