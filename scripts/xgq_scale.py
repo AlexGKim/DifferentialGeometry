@@ -73,6 +73,7 @@ from dgsn.data.sample import analysis_sample, stage3_sample, training_split
 from dgsn.salt.tracks import per_sn_start
 from dgsn.stan.hier_data import build
 from dgsn.stan.run import fixed_param
+from dgsn.stan.rot_defaults import with_rot_defaults
 
 ROOT = Path(__file__).resolve().parents[1]
 EXE = ROOT / "stan" / "rot_xgq"
@@ -90,6 +91,7 @@ def rel(p: Path) -> str:
 def rung_data(names, kc):
     d = build(list(names), 12, 8, rot=True, k_c=kc)
     d.update(qbar_on=1, qbar_npan=4)
+    d = with_rot_defaults(d)
     return {k: (v.tolist() if isinstance(v, np.ndarray) else v) for k, v in d.items()}
 
 
@@ -187,7 +189,7 @@ def main():
     args = ap.parse_args()
 
     src = ROOT / args.src
-    sdat = json.loads((src / "data.json").read_text())
+    sdat = with_rot_defaults(json.loads((src / "data.json").read_text()))
     kc = int(sdat["Kc"])
     if not np.allclose(np.asarray(sdat["R"]), np.eye(len(sdat["R"]))):
         sys.exit("source R is not the identity; the w_coef slices below assume it is")

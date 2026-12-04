@@ -33,6 +33,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 from cmdstanpy import CmdStanModel
+from dgsn.stan.rot_defaults import rot_data_file
 
 ROOT = Path(__file__).resolve().parents[1]
 STAN = ROOT / "stan"
@@ -68,6 +69,7 @@ def main():
     a = ap.parse_args()
     run = ROOT / (a.at or a.run)
     data = json.loads((run / "data.json").read_text())
+    dfile = rot_data_file(run / "data.json")
     if not np.allclose(np.asarray(data["R"]), np.eye(len(data["R"]))):
         sys.exit("the source run must have been sampled with R = I")
     Ka, Kq, Kc, Kpsi = data["Ka"], data["Kq"], data["Kc"], data["Kpsi"]
@@ -102,7 +104,7 @@ def main():
             for sgn in (+1, -1):
                 q = {k: v.copy() for k, v in p.items()}
                 q["w_coef"][j] += sgn * h
-                lp = m.log_prob(as_json(q), str(run / "data.json"), jacobian=True, sig_figs=18)
+                lp = m.log_prob(as_json(q), dfile, jacobian=True, sig_figs=18)
                 g.append(lp.iloc[0, 1:1 + nw].to_numpy(float))
             H[:, j] = -(g[0] - g[1]) / (2 * h)
         Hs.append(0.5 * (H + H.T))
