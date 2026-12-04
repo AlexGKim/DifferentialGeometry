@@ -3827,8 +3827,8 @@ the 1.01 bar. Trees stayed at 511 leapfrogs, with no draw saturating at depth 12
 The full training set (442 objects) was started from these chains' last states on
 2026-12-04 (`scripts/xgq_scale.py --seed jax/seeds/kc12-mix-n60.json`). Carried objects
 reproduce their `ll_sn` to 2e-12, and the JAX log density matches Stan's `log_prob` to 2.5e-9
-against an `lp` of 3.2e5 at all four starts. The CLAUDE.md gate of 1e-9 is absolute; at
-this `lp` it should be read as relative.
+against an `lp` of 3.2e5 at all four starts, 8e-15 relative. The port gate in CLAUDE.md is
+now stated relative (1e-12), since `lp` grows with the sample.
 
 ## 2026-12-04 — the validation sample out of sample, at the K = 8 globals
 
