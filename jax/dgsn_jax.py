@@ -79,7 +79,7 @@ def build(d):
               sn_id=sn_id, fdt=D['dt'], ff=D['f'], fsig=D['sig_f'], fisg=(band == 1), fbidx=band - 1,
               z=D['z'], delta=d['delta'], delta_p=d['delta_p'], pmin=pmin, pmax=pmax, smin=d['smin'], smax=d['smax'],
               eps=eps, eps_t=d['eps_t'], eps_s=d['eps_s'], zp=d['zp'], d_sd=d['d_sd'], Ka=d['Ka'], Kc=d['Kc'],
-              xpsi_box=float(d.get('xpsi_box', 20.0)), nu=float(d.get('nu', 0.0)))
+              xpsi_box=float(d.get('xpsi_box', 20.0)), nu=float(d.get('nu', 0.0)), mix_eps=float(d.get('mix_eps', 0.0)), mix_k=float(d.get('mix_k', 10.0)))
     return T_
 
 # ---------------- forward map (jax) ----------------
@@ -257,6 +257,10 @@ def flat_loglike(TD, m_peak, colr, x_s, x_p, x_psi, delta_t, alpha, a, b, c, d, 
     f = TD['ff']; sfr = 0.4 * np.log(10) * sigma_b[TD['fbidx']]
     V = TD['fsig'] ** 2 + (sfr * f) ** 2
     r2 = (f - fhat) ** 2 / V
+    if TD.get('mix_eps', 0.0) > 0:  # Gaussian core + broad outlier component (weight eps, width k sigma)
+        e, k = TD['mix_eps'], TD['mix_k']
+        ll = jnp.logaddexp(jnp.log1p(-e) - 0.5 * r2, jnp.log(e) - jnp.log(k) - 0.5 * r2 / k ** 2) - 0.5 * jnp.log(V)
+        return jnp.sum(jnp.exp(lw) * ll)
     if TD.get('nu', 0.0) > 0:      # Student-t measurement error, scale sqrt(V); nu = 1 is Cauchy
         nu = TD['nu']
         return jnp.sum(jnp.exp(lw) * (-0.5 * (nu + 1) * jnp.log1p(r2 / nu) - 0.5 * jnp.log(V)))
