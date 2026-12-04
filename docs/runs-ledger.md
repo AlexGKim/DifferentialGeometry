@@ -3654,3 +3654,24 @@ Same setup as section 8 (wall effectively +-20, see the correction above), new s
 - **ESS per 1e6 gradients (all four chains).** `lp__` 50, `b_0` 371, `c_bar` 86, `mu_delta` 20, `x_psi_dev.14` 73.
 
 Next: 4 x 1000 draws continuing from the high solution (chains 1 to 3's final states, and an earlier chain-2 state), each with its chain's adapted metric and step, no warmup, same move (`warm_nuts.py --warmup 0 --adapt-from`).
+
+### 10. `Kc = 12` continued 810 draws per chain (wall still +-20): three chains converge, one is held in object 59's low solution
+
+Continuation of section 9 (`warm_nuts.py --warmup 0 --adapt-from`, jump on every object, the
+same effective +-20 wall). Chain 1 started from a state with object 59 in its low solution
+(`x_psi_dev` about 1.2). The other three started in the high solution (about 3.6).
+
+- Chain 1 stayed in the low solution for all 810 draws, with mean `lp__` -31399 against
+  -31388 to -31390 in the others. No chain in sections 8 to 10 has gone from high to low.
+- **Chains 2 to 4, 810 draws each, 486 gradients per draw:** max R-hat **1.094** (`x_psi_dev.28`,
+  the only parameter above 1.05; 18 above 1.01), min ESS 22. Object 28 also left an early
+  transient at -7.4 to -6.1 for -4.5 within the first 100 to 200 draws, and those draws are
+  included. ESS per 1e6 gradients: `lp__` 570, `mu_delta` 238, `b_0` 351, `c_bar` 533,
+  `x_psi_dev.14` 178, `x_psi_dev.59` 579. Against xgq at `Kc = 8` (50 and 15 on `lp__` and
+  `mu_delta`), that is 11x and 16x.
+- Divergences: 34 to 51 per chain, about 5 percent. Object 30 reached 19.6 to 19.9 in every chain.
+- Reading: at `Kc = 12` the posterior is one solution with metastable side states inherited
+  from the `Kc = 8` starts (objects 59 and 28). The low state is about 11 nats below, so its
+  posterior weight is negligible unless its volume is far larger.
+
+Next (running): 4 x 1000 draws with the +-50 wall actually applied, from chains 2 to 4's states.
