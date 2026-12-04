@@ -621,7 +621,10 @@ model {
   // flux likelihood kills it, and the flat prior is proper on its own.  See
   // hier_common.stan for the measurement.  m_peak, c_bar and delta_t are flat
   // on their boxes.
-  target += reduce_sum(partial_sum_floor_rot, sn_index, grainsize,
+  // partial_sum_floor_rot_fast is partial_sum_floor_rot with the forward map
+  // vectorised; same arithmetic, see dgsn_functions.stan.  Generated
+  // quantities keep the scalar path, which is not differentiated.
+  target += reduce_sum(partial_sum_floor_rot_fast, sn_index, grainsize,
                        dt, f, sig_f, MAG2FRAC * sigma_b[band], band,
                        start, stop, z,
                        m_peak, colr, x_s_tot, x_p, x_psi, delta_t, alpha,
