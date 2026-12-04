@@ -3774,6 +3774,34 @@ change the posterior relative to the Gaussian in the same direction. Whether the
 residuals that the heavy tail discounts are photometric outliers or model misfit is not settled
 by this test.
 
+### 15. `Kc = 12` with a Gaussian + outlier mixture likelihood, no jump moves: mixes as well as Student-t and keeps the quoted errors
+
+Residuals by rest-frame phase over all 3682 epochs, averaged over posterior draws
+(`jax/resid_phase.py`), show no systematic early-rise misfit: the mean residual is within
+0.1 of zero in every phase bin under both the Gaussian and the Student-t. The Gaussian's 3-sigma
+outliers (0.8 percent) sit mostly in the 45 epochs before -15 d (6.7 percent there). Student-t
+`nu = 4` raises the beyond-3-sigma fraction to 3.1 percent at every phase and the rms by about
+30 percent, so it loosens every light curve, not just the outliers.
+
+Mixture: each epoch's likelihood is `(1 - eps) N(r; sigma) + eps N(r; k sigma)`, with
+`eps = 0.01`, `k = 10` (`jax/dgsn_jax.py`, data `mix_eps`, `mix_k`). Same starts and setup as
+sections 13 and 14, 300 + 600 per chain.
+
+| | Gaussian + jump (sec. 11) | Student-t 4 (sec. 14) | mixture 1% x 10 |
+|---|---|---|---|
+| divergences | 14 / 4000 | 0 / 2400 | **0 / 2400** |
+| max R-hat (> 1.05) | 1.315 (51) | 1.069 (2) | **1.059 (2)** |
+| ESS / 1e6 grad: `lp__`, `mu_delta` | 43, 50 | 598, 250 | 306, 207 |
+| object 14 upper, per chain | 0.07 to 0.41 | 0.54 to 0.59 | 0.23 to 0.33 |
+| object 38 lower, per chain | 0 to 0.03 | 0.64 to 0.86 | 0.14 to 0.28 |
+| object 59 upper, per chain | 0.24 to 1.00 | 0.02 to 0.04 | 0.00 to 0.02 |
+| object 30 `x_psi_dev` median | 15 to 18 | 19.6 | 20.2 to 20.6 |
+
+Crossings per chain: object 14 160 to 245, object 38 19 to 65, object 59 2 to 22. The mixture
+keeps the Gaussian for 99 percent of the likelihood weight and still removes the barriers.
+Its object fractions sit between the Gaussian's and Student-t's. Object 30 needs the +-50
+wall under every likelihood tried.
+
 ## 2026-12-04 — the validation sample out of sample, at the K = 8 globals
 
 `runs/oos-xgq-R-k812-n60` (gitignored; a copy is kept outside the repository).
