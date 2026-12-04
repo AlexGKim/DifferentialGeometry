@@ -20,10 +20,12 @@ Per copy (one training draw of the globals):
 
 Reported: the median over copies of sigma-hat and of its Fisher error, and the
 spread of sigma-hat over copies (what the globals' uncertainty does), for each
-v_pec in --vpec; once raw, and once standardised on this model's colour c
-(M_i - beta c_i, beta fitted with M0 and sigma, the errors carrying
-beta^2 var c - 2 beta cov(M, c) from each copy's draws).  The catalogue's
-SALT2 parameters never enter.
+v_pec in --vpec; raw, and standardised linearly on this model's own
+parameters: colour (de-reddened for the Milky Way by (R_g - R_r) E(B-V)), then
+colour and x_p, then colour, x_p and x_psi.  The coefficients are fitted with
+M0 and sigma, and each object's error is the within-copy variance of
+M - beta . X, so covariate errors and their correlation with M are carried.
+The catalogue's SALT2 parameters never enter.
 
 R_g.  Schlafly & Finkbeiner (2011) coefficients are A_b / E(B-V)_SFD on the raw
 SFD map: F99 at R_V = 3.1 on a 7000 K source, times 0.86.  The same synthesis
@@ -112,24 +114,29 @@ def object_mag(run, i, rows, p0):
     return np.array([np.interp(p0[k], p, o["mag_g"][k]) for k in range(len(rows))])
 
 
-def ml_sigma(M, vM, spv2, c=None, vc=None, cMc=None):
-    """ML of N(M - beta c | M0, sigma^2 + e^2), e^2 = vM + beta^2 vc - 2 beta cMc + spv2;
-    beta = 0 when c is None.  Returns M0, sigma, the error on sigma from the
-    numerical Hessian of the negative log likelihood, and beta."""
-    std = c is not None
+def ml_sigma(Y, spv2):
+    """ML of N(M_i - beta . X_i | M0, sigma^2 + e_i^2 + spv2_i).
+
+    Y is (objects, draws, 1 + k): M and k covariates, the draws of one copy.
+    e_i^2 is the within-copy variance of M - beta . X, so the errors on the
+    covariates and their correlation with M are carried.  Returns M0, sigma,
+    the error on sigma from the numerical Hessian, and beta."""
+    k = Y.shape[2] - 1
+    mean = Y.mean(1)
+    C = np.einsum("ndi,ndj->nij", Y - mean[:, None], Y - mean[:, None]) / Y.shape[1]
 
     def nll(t):
-        b = t[2] if std else 0.0
-        e2 = vM + spv2 + ((b * b * vc - 2 * b * cMc) if std else 0.0)
+        w = np.concatenate([[1.0], -t[2:]])
+        e2 = np.einsum("i,nij,j->n", w, C, w) + spv2
         V = np.exp(2 * t[1]) + e2
-        r = M - t[0] - (b * c if std else 0.0)
+        r = mean @ w - t[0]
         return 0.5 * np.sum(r ** 2 / V + np.log(V))
-    t0 = [np.mean(M), np.log(max(np.std(M), 0.02))] + ([1.0] if std else [])
-    r = minimize(nll, np.array(t0), method="Nelder-Mead",
-                 options=dict(xatol=1e-8, fatol=1e-10, maxiter=20000))
+    t0 = np.concatenate([[mean[:, 0].mean(), np.log(max(mean[:, 0].std(), 0.02))], np.zeros(k)])
+    r = minimize(nll, t0, method="Nelder-Mead",
+                 options=dict(xatol=1e-8, fatol=1e-10, maxiter=40000, maxfev=40000))
+    r = minimize(nll, r.x, method="BFGS")
     x = r.x
-    h = 1e-4
-    n = len(x)
+    h, n = 1e-4, len(x)
     H = np.zeros((n, n))
     for i in range(n):
         for j in range(n):
@@ -138,7 +145,7 @@ def ml_sigma(M, vM, spv2, c=None, vc=None, cMc=None):
                        + nll(x - ei - ej)) / (4 * h * h)
     cov = np.linalg.inv(H)
     sig = np.exp(x[1])
-    return x[0], sig, float(sig * np.sqrt(cov[1, 1])), (x[2] if std else 0.0)
+    return x[0], sig, float(sig * np.sqrt(cov[1, 1])), x[2:]
 
 
 def main():
@@ -147,6 +154,7 @@ def main():
     ap.add_argument("--run", required=True)
     ap.add_argument("--table", required=True)
     ap.add_argument("--bandpass-g", default=None, help="two-column wavelength [A], transmission")
+    ap.add_argument("--bandpass-r", default=None, help="the same for ZTF r")
     ap.add_argument("--vpec", nargs="*", type=float, default=[150.0, 250.0, 300.0])
     ap.add_argument("--per-copy", type=int, default=10, help="local draws per copy used")
     ap.add_argument("--omega-m", type=float, default=0.3)
@@ -160,12 +168,14 @@ def main():
     out = Path(args.run) / "dispersion"
     out.mkdir(exist_ok=True)
 
-    if args.bandpass_g:
+    if args.bandpass_g and args.bandpass_r:
         w, t = np.loadtxt(args.bandpass_g, unpack=True)[:2]
         Rg, cal = sf11_R(w, t)
-        mw_note = f"R_g = {Rg:.3f} (SF11 scale, calibration {cal:.4f})"
+        w, t = np.loadtxt(args.bandpass_r, unpack=True)[:2]
+        Rr, _ = sf11_R(w, t)
+        mw_note = f"R_g = {Rg:.3f}, R_r = {Rr:.3f} (SF11 scale, calibration {cal:.4f})"
     else:
-        Rg, mw_note = 0.0, "Milky Way extinction NOT removed (no --bandpass-g)"
+        Rg, Rr, mw_note = 0.0, 0.0, "Milky Way extinction NOT removed (no --bandpass-g/-r)"
     print(mw_note)
 
     # copies: rows sharing a training draw
@@ -194,30 +204,41 @@ def main():
     ebv = np.array([tab.loc[names[i - 1], "mwebv"] for i in keep])
     mu = cosmo.distmod(zz).value
     M = m - mu[:, None] - Rg * ebv[:, None]
+    # the model's colour is observed g - r at peak, so it carries Milky Way
+    # reddening too; standardising on it as is would correct twice
+    col0 = col - (Rg - Rr) * ebv[:, None]
 
     nc = cid.max() + 1
+    xp_mean = np.array([run.draws[f"x_p_rel.{i}"].to_numpy()[rows].mean() for i in keep])
+    xpsi_mean = np.array([run.draws[f"x_psi_rel.{i}"].to_numpy()[rows].mean() for i in keep])
     per = pd.DataFrame(dict(name=[names[i - 1] for i in keep], z=zz, mwebv=ebv, mu=mu,
                             m_g=np.nanmean(m, 1), M_g=np.nanmean(M, 1), colr=col.mean(1),
+                            colr0=col0.mean(1), x_p=xp_mean, x_psi=xpsi_mean,
                             sd_within=np.nanmean([np.nanstd(M[:, cid == j], 1)
                                                   for j in range(nc)], 0),
                             sd_total=np.nanstd(M, 1)))
     per.to_csv(out / "per_object.csv", index=False)
     res = []
-    for std in (False, True):
+    xp = np.array([run.draws[f"x_p_rel.{i}"].to_numpy()[rows] for i in keep])
+    xpsi = np.array([run.draws[f"x_psi_rel.{i}"].to_numpy()[rows] for i in keep])
+    covs = {"none": [], "colour": [col0], "colour+x_p": [col0, xp],
+            "colour+x_p+x_psi": [col0, xp, xpsi]}
+    for label, X in covs.items():
         for vp in args.vpec:
             spv2 = (5 / np.log(10) * vp / (C_KMS * zz)) ** 2
             sig = []
             for j in range(nc):
-                Mj, cj = M[:, cid == j], col[:, cid == j]
-                cMc = ((Mj - Mj.mean(1, keepdims=True)) * (cj - cj.mean(1, keepdims=True))).mean(1)
-                sig.append(ml_sigma(Mj.mean(1), Mj.var(1), spv2,
-                                    *((cj.mean(1), cj.var(1), cMc) if std else ())))
-            sig = np.array(sig)
-            res.append(dict(standardised="colour" if std else "none", v_pec=vp, n_obj=len(keep),
-                            n_copies=len(sig), sigma_int=np.median(sig[:, 1]),
-                            sigma_err_stat=np.median(sig[:, 2]),
-                            sigma_spread_globals=np.std(sig[:, 1]), M0=np.median(sig[:, 0]),
-                            beta=np.median(sig[:, 3]), median_s_pv=np.median(np.sqrt(spv2))))
+                Y = np.stack([M[:, cid == j]] + [x[:, cid == j] for x in X], axis=2)
+                sig.append(ml_sigma(Y, spv2))
+            M0 = np.array([q[0] for q in sig])
+            sg = np.array([q[1] for q in sig])
+            es = np.array([q[2] for q in sig])
+            be = np.array([q[3] for q in sig]) if X else np.zeros((len(sig), 0))
+            res.append(dict(standardised=label, v_pec=vp, n_obj=len(keep), n_copies=len(sig),
+                            sigma_int=np.median(sg), sigma_err_stat=np.median(es),
+                            sigma_spread_globals=np.std(sg), M0=np.median(M0),
+                            beta=" ".join(f"{v:+.3f}" for v in np.median(be, 0)),
+                            median_s_pv=np.median(np.sqrt(spv2))))
     res = pd.DataFrame(res)
     res.to_csv(out / "sigma_int.csv", index=False)
     meta = dict(p0_median=float(np.nanmedian(z0)), p0_16=float(np.nanpercentile(z0, 16)),
