@@ -3802,6 +3802,34 @@ keeps the Gaussian for 99 percent of the likelihood weight and still removes the
 Its object fractions sit between the Gaussian's and Student-t's. Object 30 needs the +-50
 wall under every likelihood tried.
 
+### 16. The mixture run carried on: R-hat does not fall towards 1.01 at 730 draws
+
+Section 15's chains continued with the metric frozen (`--adapt-from`), seeds changed, to 1130,
+1000, 870 and 730 draws. The cloud container was reclaimed three times, so the chains stop at
+different lengths. Every statistic below uses the first 730 draws of each chain.
+
+| | 600 draws (sec. 15) | 730 draws |
+|---|---|---|
+| divergences | 0 / 2400 | 0 / 2920 |
+| max R-hat (> 1.05, > 1.01) | 1.059 (2, 65) | 1.089 (8, 81) |
+| worst | `x_psi_dev.38` | `x_psi_dev.13` 1.089, `x_psi_dev.38` 1.089, `d_dev.60` 1.063 |
+| min bulk ESS | 69 (`x_psi_dev.38`) | 36 (`x_psi_dev.38`) |
+| ESS / 1e6 grad: `lp__`, `mu_delta`, `x_psi_dev.30` | 306, 207, 161 | 334, 201, 48 |
+| object 38 lower, per chain | 0.14 to 0.28 | 0.15 to 0.27 |
+
+Object 38 crosses its two states 29 to 67 times per chain, and the per-chain fractions still
+differ by a factor of two. Object 13 is broad and two-sided (10th to 90th percentile -3.4 to
++3.3 in every chain). Object 30 sits against no wall (maximum 28 against +-50), but its ESS per
+gradient fell to a third. The global quantities mix well. What holds R-hat above 1.01 is the
+slow switching of a few objects' `x_psi` between two states, and 2920 draws does not reach
+the 1.01 bar. Trees stayed at 511 leapfrogs, with no draw saturating at depth 12.
+
+The full training set (442 objects) was started from these chains' last states on
+2026-12-04 (`scripts/xgq_scale.py --seed jax/seeds/kc12-mix-n60.json`). Carried objects
+reproduce their `ll_sn` to 2e-12, and the JAX log density matches Stan's `log_prob` to 2.5e-9
+against an `lp` of 3.2e5 at all four starts. The CLAUDE.md gate of 1e-9 is absolute; at
+this `lp` it should be read as relative.
+
 ## 2026-12-04 — the validation sample out of sample, at the K = 8 globals
 
 `runs/oos-xgq-R-k812-n60` (gitignored; a copy is kept outside the repository).
