@@ -3699,3 +3699,23 @@ except one slow switch. That switch moves object 59 together with the globals (`
 cannot make it, because object 59's preferred solution is set by the globals (section 8).
 It needs a joint move (object 59 with the globals) or tempering. If `Kc = 12` is adopted,
 the `x_psi_dev` wall in `rot_xgq.stan` must widen (to 40 or more): at 20 it binds.
+
+### 12. Object 59 at fixed globals: the Gaussian proposal is accurate, and the second solution's weight is set by the globals
+
+`jax/m59_mass.py`: at a stored state from three chains (`Kc = 12`, `xpsi_box = 50`), each of
+object 59's conditional peaks (exact `logp` on the six-parameter slice) is found by
+Levenberg-Marquardt, and its mass is estimated by importance sampling, 1500 draws from a
+Gaussian (Laplace covariance x 1.5^2) and from a Student-t with 3 degrees of freedom.
+
+| globals from | log mass, high minus low (Gaussian / t) | IS ESS fraction |
+|---|---|---|
+| section 8 chain 3 (sitting low) | -6.02 / -6.10 | 0.34 to 0.41 |
+| section 8 chain 2 (sitting high) | +18.23 / +18.23 | 0.33 to 0.41 |
+| section 11 chain 4 (after going low) | upper peak absent (ascent from 3.9 reaches 1.17) | 0.30 to 0.38 |
+
+The Laplace mass agrees with both importance-sampling estimates to within 0.1 nat at every
+peak, so the proposal shape is not the limit and a heavy-tailed proposal gains nothing. At fixed
+globals, object 59 is effectively unimodal: the minority solution carries e^-6 or less of its
+conditional mass. The two states are two global configurations, and moving between them needs a
+joint move with the globals, or tempering. (Section 8's "1.25 nats" compared peak heights of
+the approximate separable density, and is superseded by these mass ratios.)
