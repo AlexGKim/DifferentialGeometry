@@ -3461,3 +3461,16 @@ is 0.24. The residuals still correlate with catalogue x1 (-0.35) and with z
 (-0.29). Not 0.14: at this phase and K the model's own parameters standardise to
 about 0.29, and the statistical error at N = 110 is 0.022, close to
 sigma / sqrt(2N).
+
+Addendum, same day. **x_s and x1.** x_s alone does not follow catalogue x1
+(r = 0.05), but each object's ln ds/dp at fixed phase does: -0.81 at -12 d, -0.85
+at -6 d, +0.68 at 0 d, -0.84 at +6 d, -0.72 at +20 d, and arclength travelled
+from -12 to +30 d -0.89. x_s is the log speed against an anchor averaged over
+epochs on both sides of peak, where a time stretch moves the speed in opposite
+directions; x1 regressed on (x_s, x_p) gives r = 0.85, x_s and x_p themselves
+correlated -0.54. Adding x_s to the standardisation: colour + x_s + x_p 0.245
+(0.019); without ZTF18abuqugw colour + x_p 0.259 and colour + x_s + x_p 0.243.
+SALT2 Tripp on the same 110 (catalogue x0, x1, c with covariance; same mu, v_pec
+and estimator): 0.212 (0.017), alpha 0.117, beta 3.05; colour only 0.244; robust
+0.19. SALT2's residuals correlate with z at -0.29 as ours do, and the two sets of
+residuals with each other at 0.61.

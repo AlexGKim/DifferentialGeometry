@@ -22,7 +22,8 @@ Reported: the median over copies of sigma-hat and of its Fisher error, and the
 spread of sigma-hat over copies (what the globals' uncertainty does), for each
 v_pec in --vpec; raw, and standardised linearly on this model's own
 parameters: colour (de-reddened for the Milky Way by (R_g - R_r) E(B-V)), then
-colour and x_p, then colour, x_p and x_psi.  The coefficients are fitted with
+colour and x_p, then colour, x_p and x_psi, and the same with x_s (a time
+stretch is a fixed mix of x_s and x_p).  The coefficients are fitted with
 M0 and sigma, and each object's error is the within-copy variance of
 M - beta . X, so covariate errors and their correlation with M are carried.
 The catalogue's SALT2 parameters never enter.
@@ -221,8 +222,10 @@ def main():
     res = []
     xp = np.array([run.draws[f"x_p_rel.{i}"].to_numpy()[rows] for i in keep])
     xpsi = np.array([run.draws[f"x_psi_rel.{i}"].to_numpy()[rows] for i in keep])
+    xs = np.array([run.draws[f"x_s_tot.{i}"].to_numpy()[rows] for i in keep])
     covs = {"none": [], "colour": [col0], "colour+x_p": [col0, xp],
-            "colour+x_p+x_psi": [col0, xp, xpsi]}
+            "colour+x_p+x_psi": [col0, xp, xpsi], "colour+x_s+x_p": [col0, xs, xp],
+            "colour+x_s+x_p+x_psi": [col0, xs, xp, xpsi]}
     for label, X in covs.items():
         for vp in args.vpec:
             spv2 = (5 / np.log(10) * vp / (C_KMS * zz)) ** 2
