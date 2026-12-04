@@ -3474,3 +3474,24 @@ SALT2 Tripp on the same 110 (catalogue x0, x1, c with covariance; same mu, v_pec
 and estimator): 0.212 (0.017), alpha 0.117, beta 3.05; colour only 0.244; robust
 0.19. SALT2's residuals correlate with z at -0.29 as ours do, and the two sets of
 residuals with each other at 0.61.
+
+Addendum, same day. **Milky Way coefficients from the model itself.** The
+reddening applied to each model quantity, measured by reddening the floors'
+templates and refitting (F99, R_V = 3.1, x 0.86): colour R_g - R_r = 1.03 (0.02),
+m_peak R_g = 3.17, m_g at the kappa zero 3.16 (0.01). With the additional
+x 1.0408 Bessell-to-Landolt calibration used above these become about 3.29 and
+1.07; whether that factor belongs is open (4 percent of the correction).
+`oos_dispersion.py --R-g-p0 --R-gr`, v_pec = 250 km/s:
+
+| standardised on          | 3.16 / 1.03 | 3.29 / 1.07 |
+|--------------------------|-------------|-------------|
+| nothing                  | 0.649       | 0.649       |
+| colour                   | 0.391       | 0.391       |
+| colour, x_p              | 0.296       | 0.295       |
+| colour, x_p, x_psi       | 0.294       | 0.294       |
+| colour, x_s, x_p         | 0.245       | 0.244       |
+| colour, x_s, x_p, x_psi  | 0.245       | 0.244       |
+
+colour, x_s, x_p on the direct scale: stat 0.019, spread over globals 0.008.
+DR2's mwebv_err is zero throughout; a correlated SFD error of 16 percent of E
+moves sigma_int by about 0.001. Outputs `dispersion-Rg3.16`, `dispersion-Rg3.29`.
