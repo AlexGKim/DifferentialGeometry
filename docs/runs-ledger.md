@@ -3719,3 +3719,37 @@ globals, object 59 is effectively unimodal: the minority solution carries e^-6 o
 conditional mass. The two states are two global configurations, and moving between them needs a
 joint move with the globals, or tempering. (Section 8's "1.25 nats" compared peak heights of
 the approximate separable density, and is superseded by these mass ratios.)
+
+### 13. `Kc = 12` with Cauchy measurement errors, no jump moves: all four chains agree on every object
+
+A model change, tested at Alex's suggestion. The likelihood's Gaussian in each epoch's flux
+residual `r = (f - fhat)/sqrt(V)` becomes a Student-t with `nu = 1` (Cauchy), with the same
+scale `sqrt(V)` and the same taper weight: `-(nu+1)/2 log(1 + r^2/nu) - log(V)/2` in place of
+`-(r^2 + log V)/2` (`jax/dgsn_jax.py`, data `nu`). `xpsi_box = 50`, `R` as before, no jump
+move. Starts are the section 6 starts (xgq's `Kc = 8` draws, which put object 59 low and
+object 14 in either solution). 300 + 600 per chain.
+
+**Why.** At fixed globals, object 59's 18.5-nat preference between its solutions under the
+Gaussian (section 12) comes mostly from six early-rise epochs at -15 to -8 d. Their residuals
+are 3 to 5 sigma in one solution and 1 to 3.7 in the other, and the top 5 epochs of 108 carry 41
+percent of the |delta log L| (`jax/m59_epochs.py`).
+
+| | Gaussian + R + jump, sec. 11 | Cauchy + R, no jump |
+|---|---|---|
+| divergences (sampling) | 14 / 4000 | **0 / 2400** |
+| object 59, fraction in upper solution, per chain | 0.24 to 1.00 | 0.03, 0.03, 0.03, 0.03 |
+| object 14, `x_psi_dev > 4.2`, per chain | 0.07 to 0.41 | 0.58 to 0.62 |
+| object 38, lower solution, per chain | 0 to 0.03 | 0.98 to 0.99 |
+| max R-hat | 1.315 (object 59) | **1.109** (`x_s` of several objects; 43 > 1.05) |
+| gradients per draw | 524 (plus about 1x for the jump) | 539 to 585 |
+| seconds per draw, one core | about 10 | about 2.6 |
+| ESS / 1e6 grad: `lp__`, `mu_delta`, `b_0`, `c_bar` | 43, 50, 284, 210 | 49, 121, 201, 323 |
+
+Under Cauchy the per-object solutions are no longer barriers. Object 59 crosses 26 to 36 times
+per chain, and all four chains agree to two figures on every object's solution fractions,
+from starts that under the Gaussian stuck for 1000 draws. Max R-hat 1.11 over 600 draws sits
+in the `x_s` block, with no chain separation in the object fractions; more draws are needed to
+call it converged. The posterior is different, because this is a different model: object 38
+moves to the solution the Gaussian rejected, object 14's two solutions become nearly equal, and
+object 30's `x_psi_dev` median rises from about 15 to 19.6 (max 24.8 to 28.6, so the +-50 wall
+is still needed). Mean `lp__` differs from the Gaussian's by definition and is not comparable.
