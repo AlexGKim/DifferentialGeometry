@@ -18,6 +18,7 @@ from dgsn.stan import data as D
 
 BANDS = ("ztfg", "ztfr")
 R_V = 3.1
+SFD_TO_TRUE = 0.86          # SF11: E(B-V)_true = 0.86 E(B-V)_SFD
 
 
 def _model(source: str, ebv: float = 0.0):
@@ -92,11 +93,14 @@ def per_sn_start(row) -> dict:
     ``m_peak`` and ``colr`` at what the archive's SALT2 fit implies on the
     observed scale, Galactic dust included since the data carry it,
     ``x_s`` at the sample value, and the departure amplitudes at zero."""
-    m = _model("salt2", ebv=float(row.mwebv) if np.isfinite(row.mwebv) else 0.0)
+    # mwebv is the raw SFD E(B-V); F99Dust takes the true one, 0.86 of it
+    # (Schlafly & Finkbeiner 2011), so the start is not 16% over-reddened.
+    ebv = SFD_TO_TRUE * float(row.mwebv) if np.isfinite(row.mwebv) else 0.0
+    m = _model("salt2", ebv=ebv)
     m.set(z=float(row.redshift), t0=float(row.t0), x0=float(row.x0),
           x1=float(row.x1), c=float(row.c))
     if m.param_names.count("mwebv"):
-        m.set(mwebv=float(row.mwebv))
+        m.set(mwebv=ebv)
     t_g = g_maximum(m, float(row.t0), 5.0 * (1 + float(row.redshift)))
     g = float(m.bandmag("ztfg", "ab", t_g))
     r = float(m.bandmag("ztfr", "ab", t_g))
