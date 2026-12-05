@@ -387,6 +387,27 @@ functions {
     return sum(w .* (square(f - f_hat) ./ V + log(V)));
   }
 
+  // neg2_loglike_floor with each epoch's Gaussian replaced by a two-component
+  // mixture: weight 1 - mix_eps on N(0, V), mix_eps on N(0, mix_k^2 V).
+  // mix_eps = 0 returns neg2_loglike_floor exactly.  Same convention: -2 ln L,
+  // no constant dropped beyond the Gaussian's 2 pi.  Runs-ledger 2026-12-03
+  // sections 13 to 15: at Kc = 12 the Gaussian makes a few early-rise epochs
+  // at 3 to 5 sigma decide which of two solutions an object takes, and the
+  // barriers between them stall every chain; one percent at ten sigma removes
+  // the barriers and keeps the quoted errors for the rest.
+  real neg2_loglike_mix(vector f, vector sig_f, vector f_hat, vector w,
+                        vector sfrac, real mix_eps, real mix_k) {
+    if (mix_eps == 0) return neg2_loglike_floor(f, sig_f, f_hat, w, sfrac);
+    int n = num_elements(f);
+    vector[n] V = square(sig_f) + square(sfrac .* f);
+    vector[n] r2 = square(f - f_hat) ./ V;
+    vector[n] ll;
+    for (i in 1:n)
+      ll[i] = log_sum_exp(log1m(mix_eps) - 0.5 * r2[i],
+                          log(mix_eps) - log(mix_k) - 0.5 * r2[i] / square(mix_k));
+    return sum(w .* (-2 * ll + log(V)));
+  }
+
   // ---- The hierarchy, Section 5: a slice of supernovae for reduce_sum ---
   // -1/2 of Eq. (like) summed over a slice of supernovae.
   real partial_sum(array[] int sn, int first, int last,
@@ -961,6 +982,42 @@ functions {
           anchor);
       total += neg2_loglike_floor(f[lo:hi], sig_f[lo:hi], exp(lf[:, 1]),
                                   exp(lf[:, 2]), sfrac[lo:hi]);
+    }
+    return -0.5 * total;
+  }
+
+  // partial_sum_floor_rot_fast with the mixture likelihood (neg2_loglike_mix),
+  // and the per-chip calibration of rot_xgq: the model flux is taken to
+  // g_scale .* f_hat + g_add, per epoch (1 and 0 reproduce the old slice).
+  real partial_sum_floor_rot_mix(array[] int sn, int first, int last,
+                   vector dt, vector f, vector sig_f, vector sfrac,
+                   vector g_scale, vector g_add,
+                   array[] int band,
+                   array[] int start, array[] int stop, vector z,
+                   vector m_peak, vector colr, vector x_s, vector x_p, vector x_psi,
+                   vector delta_t, vector alpha,
+                   vector a, vector b, vector c, vector d,
+                   real pmin, real pmax, real smin, real smax,
+                   real eps, real eps_t, real eps_s, real zp,
+                   int Kq, real vlo, real vhi, real delta_p,
+                   int Kpsi, real ulo, real uhi, real delta,
+                   int m, int J, vector edges_v, matrix Xv_nodes, vector jacw_v,
+                   vector edges_u, matrix Xu_nodes, vector jacw_u,
+                   vector xg, vector wg, row_vector P0, matrix T,
+                   row_vector anchor, real mix_eps, real mix_k) {
+    real total = 0;
+    for (n in sn) {
+      int lo = start[n];
+      int hi = stop[n];
+      matrix[hi - lo + 1, 4] lf = log_flux_rot_fast(dt[lo:hi], band[lo:hi], z[n],
+          m_peak[n], colr[n], x_s[n], x_p[n], x_psi[n], delta_t[n], alpha[n],
+          a, b, c, d, pmin, pmax, smin, smax, eps, eps_t, eps_s, zp,
+          Kq, vlo, vhi, delta_p, Kpsi, ulo, uhi, delta, m, J,
+          edges_v, Xv_nodes, jacw_v, edges_u, Xu_nodes, jacw_u, xg, wg, P0, T,
+          anchor);
+      total += neg2_loglike_mix(f[lo:hi], sig_f[lo:hi],
+                                g_scale[lo:hi] .* exp(lf[:, 1]) + g_add[lo:hi],
+                                exp(lf[:, 2]), sfrac[lo:hi], mix_eps, mix_k);
     }
     return -0.5 * total;
   }

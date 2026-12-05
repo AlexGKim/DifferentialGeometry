@@ -619,6 +619,35 @@ program that omits the term; the implementation therefore reports $-\chi^{2}/2$ 
 archive's errors alone alongside it, unchanged in meaning, so that figures quoted for
 earlier runs remain usable.
 
+A supernova in the overlap of \ztf\ fields is measured on each (field, \texttt{rcid}) against
+its own reference image, so each carries its own baseline and zero point. Let $k(i)$ label
+the group of epoch $i$, one (object, band, field/\texttt{rcid}), and let $k = 0$ be the group
+with the most epochs in each (object, band). For $k(i) \neq 0$, $\hat f_{i}$ in
+\eqref{eq:like} becomes
+\begin{equation}
+  \hat f_{i} \;\to\; \bigl(1 + s_{b(i)}\,\zeta_{k(i)}\bigr)\,\hat f_{i} + o_{b(i)}\,\eta_{k(i)} ,
+  \qquad \zeta_{k},\ \eta_{k} \sim \mathcal{N}(0, 1) ,
+  \label{eq:chip}
+\end{equation}
+and the reference group is left as it is, its zero point being $\peakmag$ and $\colr$
+themselves. The widths are measured, not fitted: $(s_{g}, s_{r}) = (0.0261, 0.0170)$ and
+$(o_{g}, o_{r}) = (584, 1412)$ in flux units at $\zp$. They come from a Gaussian
+variance-components fit to $12{,}111$ disjoint pairs of same-band epochs under $72$~min apart,
+where $\hat f$ cancels, over the analysis sample (\texttt{scripts/multifield\_pairs.py},
+\texttt{multifield\_varcomp.py}).
+The fit is a per-exposure fractional term, a per-group scale and a per-group offset, taken
+jointly per band; the two group terms together are worth $2\Delta\ln\mathcal{L} = 526$ in $g$ and $414$ in $r$
+over the per-exposure term alone. In $r$ the scale trades against the offset, and $s_{r}$
+moves by about $10\%$ with the rule that thins the pairs to disjoint ones. A scale shared by one \texttt{rcid} across objects
+removes little of it, so the term belongs to the object on that chip. $\zeta$ and $\eta$ are
+sampled rather than marginalised, because the outlier mixture does not factor under a
+correlated covariance.
+
+The same pairs qualify the calibration claim above. It holds at the faint end, but bright
+pairs on one chip scatter by $1.8\%$ in $g$ and $2.1\%$ in $r$ per exposure beyond
+$\sigma_{f}$. $\sigma_{b}$ therefore carries that much measurement error as well as model
+error, which sets a floor under it whatever the orders.
+
 Two intervals bound where the modeling functions of Section~\ref{sec:traversal} are
 defined, and the posterior respects neither: $\tmax$ can carry an epoch's phase outside
 $[\phase_{\min}, \phase_{\max}]$, and $\xstretch$ can carry $\arc(\phase_{\max})$ past
@@ -709,10 +738,13 @@ and its smoothing need not be gentle.
 \label{sec:inference}
 
 The posterior is sampled with the no-U-turn Hamiltonian Monte Carlo sampler
-\citep{Hoffman2011} in \texttt{cmdstan} \citep{Carpenter2017}, and the forward map of
-Section~\ref{sec:staging} is the same \texttt{Stan} code: there is no second implementation,
-and it is checked against closed forms and against finite differences of its own log
-density. Global coefficients, per-supernova parameters and the hyperparameters below
+\citep{Hoffman2011}. The model is defined by its \texttt{Stan} program
+\citep{Carpenter2017}, whose forward map is that of Section~\ref{sec:staging} and is
+checked against closed forms and against finite differences of its own log density.
+Sampling may run on any implementation that is faster, provided its log density matches
+the \texttt{Stan} program's to $10^{-12}$ relative at stored draws; at present that is a port to
+\texttt{JAX} \citep{2021ascl.soft11002B} sampled with \texttt{BlackJAX}
+\citep{2024arXiv240210797C}, using \texttt{Stan}'s windowed warmup. Global coefficients, per-supernova parameters and the hyperparameters below
 are sampled jointly: $2K_{\psi} + 2K_{q} - 4$ coefficients, six parameters for each
 training supernova, and the scalars. Nothing is profiled or held at a point estimate. The
 per-supernova parameters are incidental in the sense of \citet{Neyman1948}, and maximizing

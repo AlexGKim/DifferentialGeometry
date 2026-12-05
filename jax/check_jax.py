@@ -5,9 +5,9 @@ method (jacobian on, which is what the sampler sees) and JAX through
 jax.value_and_grad, and reports the worst differences and the JAX time per
 gradient.  Pass: |d lp| < 1e-8 and relative gradient difference < 1e-7.
 
-    python jax/check_jax.py [--run runs/xgq-kc8-k812-n60] [--draws 4]
+    python jax/check_jax.py [--run runs/xgq-kc8-k812-n60] [--draws 4] [--set mix_eps=0.01 xpsi_box=50]
 """
-import argparse, json, os, sys, time
+import argparse, json, os, sys, tempfile, time
 from pathlib import Path
 import numpy as np, pandas as pd
 import jax, jax.numpy as jnp
@@ -19,10 +19,17 @@ ROOT = Path(__file__).resolve().parents[1]
 ap = argparse.ArgumentParser()
 ap.add_argument('--run', default='runs/xgq-kc8-k812-n60')
 ap.add_argument('--draws', type=int, default=4)
+ap.add_argument('--set', nargs='*', default=[], metavar='KEY=VALUE',
+                help='override data entries, e.g. --set mix_eps=0.01 xpsi_box=50')
 A = ap.parse_args()
 run = ROOT / A.run
-data = str(run / 'data.json')
-TD = build(json.load(open(data)))
+sys.path.insert(0, str(ROOT / 'src'))
+from dgsn.stan.rot_defaults import with_rot_defaults
+d = with_rot_defaults(json.load(open(run / 'data.json')))
+for kv in A.set:
+    k, v = kv.split('='); d[k] = float(v)
+data = str(Path(tempfile.mkdtemp()) / 'data.json'); Path(data).write_text(json.dumps(d))
+TD = build(d)
 logp, constrain, dim = make_logp(TD)
 vg = jax.jit(jax.value_and_grad(logp))
 opts = {"STAN_THREADS": True}

@@ -79,7 +79,12 @@ def build(d):
               sn_id=sn_id, fdt=D['dt'], ff=D['f'], fsig=D['sig_f'], fisg=(band == 1), fbidx=band - 1,
               z=D['z'], delta=d['delta'], delta_p=d['delta_p'], pmin=pmin, pmax=pmax, smin=d['smin'], smax=d['smax'],
               eps=eps, eps_t=d['eps_t'], eps_s=d['eps_s'], zp=d['zp'], d_sd=d['d_sd'], Ka=d['Ka'], Kc=d['Kc'],
-              xpsi_box=float(d.get('xpsi_box', 20.0)))
+              xpsi_box=float(d.get('xpsi_box', 20.0)), nu=float(d.get('nu', 0.0)), mix_eps=float(d.get('mix_eps', 0.0)), mix_k=float(d.get('mix_k', 10.0)))
+    # per-chip calibration (rot_xgq data block, 2026-12-05): grp 0 = reference group, no term
+    N_grp = int(d.get('N_grp', 0))
+    grp = np.asarray(d.get('grp', np.zeros(len(band), int)), int)
+    T_.update(N_grp=N_grp, fgrp=grp, fgon=(grp > 0), fgi=np.maximum(grp - 1, 0),
+              zp_sd=np.asarray(d.get('zp_sd', [0.0, 0.0]), float), off_sd=np.asarray(d.get('off_sd', [0.0, 0.0]), float))
     return T_
 
 # ---------------- forward map (jax) ----------------
@@ -162,7 +167,8 @@ def make_logp(TD, flat=True, chart=None):
         r0a, Qa = comp(chart[0]); r0c, Qc = comp(chart[1])
         nw = (na - 1) + nb + (nc - 1) + nd
     sizes = [('w_coef', nw), ('m_peak', Ns), ('c_bar', 1), ('c_dev', Ns - 1), ('b_0', 1), ('x_s', Ns - 1),
-             ('x_p_dev', Ns - 1), ('x_psi_dev', Ns - 1), ('mu_delta', 1), ('d_dev', Ns - 1), ('sigma_b', 2)]
+             ('x_p_dev', Ns - 1), ('x_psi_dev', Ns - 1), ('mu_delta', 1), ('d_dev', Ns - 1), ('sigma_b', 2),
+             ('z_zp', TD.get('N_grp', 0)), ('z_off', TD.get('N_grp', 0))]
     offs = np.cumsum([0] + [n for _, n in sizes]); dim = offs[-1]
     TDj = {k: (jnp.asarray(v) if isinstance(v, np.ndarray) else v) for k, v in TD.items()}
     sq = np.sqrt(TD['vhi'] - TD['vlo'])
@@ -179,6 +185,7 @@ def make_logp(TD, flat=True, chart=None):
         x, j = lub(P['mu_delta'][0], -3.0, 3.0); out['mu_delta'] = x; lj += j
         out['sigma_b'] = jnp.exp(P['sigma_b']); lj += P['sigma_b'].sum()
         for k in ['c_dev', 'x_s', 'x_p_dev', 'x_psi_dev', 'd_dev']: out[k] = stz(P[k])
+        out['z_zp'] = P['z_zp']; out['z_off'] = P['z_off']
         return out, lj
     def logp(th):
         p, lj = constrain(th)
@@ -207,10 +214,14 @@ def make_logp(TD, flat=True, chart=None):
         lp += jnp.log(jnp.linalg.norm(TDj['Gvq'] @ a)) + jnp.log(jnp.linalg.norm(TDj['Gse'] @ ce))
         lp += -0.5 * jnp.sum((p['sigma_b'] / 0.1) ** 2)
         lp += -0.5 * jnp.sum((p['d_dev'] / TD['d_sd']) ** 2)
+        lp += -0.5 * jnp.sum(p['z_zp'] ** 2) - 0.5 * jnp.sum(p['z_off'] ** 2)
         oob = (jnp.any(jnp.abs(p['x_s']) > 20) | jnp.any(jnp.abs(p['x_p_dev']) > 20) | jnp.any(jnp.abs(p['x_psi_dev']) > TD.get('xpsi_box', 20.0)))
         if flat:
-            ll = flat_loglike(TDj, p['m_peak'], colr, x_s_tot, x_p, x_psi, delta_t, alpha, a, b, c, d, p['sigma_b'])
+            ll = flat_loglike(TDj, p['m_peak'], colr, x_s_tot, x_p, x_psi, delta_t, alpha, a, b, c, d, p['sigma_b'],
+                              p['z_zp'], p['z_off'])
         else:
+            if TD.get('N_grp', 0) > 0:
+                raise NotImplementedError('per-chip terms are in the flat likelihood only')
             sfr = 0.4 * np.log(10) * p['sigma_b'][TDj['bidx']]
             ll = vsn(TDj['dt'], TDj['f'], TDj['sig_f'], TDj['isg'], sfr, TDj['mask'], TDj['z'],
                      p['m_peak'], colr, x_s_tot, x_p, x_psi, delta_t, alpha, a, b, c, d).sum()
@@ -218,7 +229,7 @@ def make_logp(TD, flat=True, chart=None):
     return logp, constrain, dim
 
 
-def flat_loglike(TD, m_peak, colr, x_s, x_p, x_psi, delta_t, alpha, a, b, c, d, sigma_b):
+def flat_loglike(TD, m_peak, colr, x_s, x_p, x_psi, delta_t, alpha, a, b, c, d, sigma_b, z_zp=None, z_off=None):
     """Same likelihood as one_sn summed over objects, on the flat epoch list:
     per-object tables are built by a vmap over objects, then gathered."""
     m, J = TD['m'], TD['J']; xg, wg = TD['xg'], TD['wg']
@@ -254,9 +265,20 @@ def flat_loglike(TD, m_peak, colr, x_s, x_p, x_psi, delta_t, alpha, a, b, c, d, 
     g0 = ca * gx - sa * gy; g1 = sa * gx + ca * gy
     mag = jnp.where(TD['fisg'], g0 + m_peak[i], g1 + m_peak[i] - colr[i])
     fhat = jnp.exp(-0.4 * jnp.log(10.0) * (mag - TD['zp']))
+    if TD.get('N_grp', 0) > 0:  # per-chip scale and offset; reference groups (grp 0) untouched
+        bi, gi, on = TD['fbidx'], TD['fgi'], TD['fgon']
+        fhat = jnp.where(on, (1 + TD['zp_sd'][bi] * z_zp[gi]) * fhat + TD['off_sd'][bi] * z_off[gi], fhat)
     f = TD['ff']; sfr = 0.4 * np.log(10) * sigma_b[TD['fbidx']]
     V = TD['fsig'] ** 2 + (sfr * f) ** 2
-    return -0.5 * jnp.sum(jnp.exp(lw) * ((f - fhat) ** 2 / V + jnp.log(V)))
+    r2 = (f - fhat) ** 2 / V
+    if TD.get('mix_eps', 0.0) > 0:  # Gaussian core + broad outlier component (weight eps, width k sigma)
+        e, k = TD['mix_eps'], TD['mix_k']
+        ll = jnp.logaddexp(jnp.log1p(-e) - 0.5 * r2, jnp.log(e) - jnp.log(k) - 0.5 * r2 / k ** 2) - 0.5 * jnp.log(V)
+        return jnp.sum(jnp.exp(lw) * ll)
+    if TD.get('nu', 0.0) > 0:      # Student-t measurement error, scale sqrt(V); nu = 1 is Cauchy
+        nu = TD['nu']
+        return jnp.sum(jnp.exp(lw) * (-0.5 * (nu + 1) * jnp.log1p(r2 / nu) - 0.5 * jnp.log(V)))
+    return -0.5 * jnp.sum(jnp.exp(lw) * (r2 + jnp.log(V)))
 
 
 # ---------------- inverse transforms (numpy), for starting points ----------------
@@ -282,14 +304,18 @@ def unconstrain(TD, p):
            stz_free(np.asarray(p['x_psi_dev']) - np.mean(p['x_psi_dev'])),
            [logit(float(np.squeeze(p['mu_delta'])), -3.0, 3.0)],
            stz_free(np.asarray(p['d_dev']) - np.mean(p['d_dev'])),
-           np.log(np.asarray(p['sigma_b'], float))]
+           np.log(np.asarray(p['sigma_b'], float)),
+           np.asarray(p.get('z_zp', np.zeros(TD.get('N_grp', 0))), float),
+           np.asarray(p.get('z_off', np.zeros(TD.get('N_grp', 0))), float)]
     return np.concatenate([np.atleast_1d(np.asarray(o, float)) for o in out])
 
 def csv_draw(row, names=('w_coef', 'm_peak', 'c_bar', 'c_dev', 'b_0', 'x_s', 'x_p_dev',
-                         'x_psi_dev', 'mu_delta', 'd_dev', 'sigma_b')):
+                         'x_psi_dev', 'mu_delta', 'd_dev', 'sigma_b', 'z_zp', 'z_off')):
     """A CmdStan CSV row (pandas Series) as a dict of constrained blocks."""
     p = {}
     for n in names:
         cols = [h for h in row.index if h == n or h.startswith(n + '.')]
+        if not cols and n in ('z_zp', 'z_off'):
+            continue  # a run sampled before the per-chip terms: unconstrain starts them at 0
         p[n] = row[cols].to_numpy(float)
     return p

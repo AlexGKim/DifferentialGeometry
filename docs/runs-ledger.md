@@ -3700,6 +3700,213 @@ cannot make it, because object 59's preferred solution is set by the globals (se
 It needs a joint move (object 59 with the globals) or tempering. If `Kc = 12` is adopted,
 the `x_psi_dev` wall in `rot_xgq.stan` must widen (to 40 or more): at 20 it binds.
 
+### 12. Object 59 at fixed globals: the Gaussian proposal is accurate, and the second solution's weight is set by the globals
+
+`jax/m59_mass.py`: at a stored state from three chains (`Kc = 12`, `xpsi_box = 50`), each of
+object 59's conditional peaks (exact `logp` on the six-parameter slice) is found by
+Levenberg-Marquardt, and its mass is estimated by importance sampling, 1500 draws from a
+Gaussian (Laplace covariance x 1.5^2) and from a Student-t with 3 degrees of freedom.
+
+| globals from | log mass, high minus low (Gaussian / t) | IS ESS fraction |
+|---|---|---|
+| section 8 chain 3 (sitting low) | -6.02 / -6.10 | 0.34 to 0.41 |
+| section 8 chain 2 (sitting high) | +18.23 / +18.23 | 0.33 to 0.41 |
+| section 11 chain 4 (after going low) | upper peak absent (ascent from 3.9 reaches 1.17) | 0.30 to 0.38 |
+
+The Laplace mass agrees with both importance-sampling estimates to within 0.1 nat at every
+peak, so the proposal shape is not the limit and a heavy-tailed proposal gains nothing. At fixed
+globals, object 59 is effectively unimodal: the minority solution carries e^-6 or less of its
+conditional mass. The two states are two global configurations, and moving between them needs a
+joint move with the globals, or tempering. (Section 8's "1.25 nats" compared peak heights of
+the approximate separable density, and is superseded by these mass ratios.)
+
+### 13. `Kc = 12` with Cauchy measurement errors, no jump moves: all four chains agree on every object
+
+A model change, tested at Alex's suggestion. The likelihood's Gaussian in each epoch's flux
+residual `r = (f - fhat)/sqrt(V)` becomes a Student-t with `nu = 1` (Cauchy), with the same
+scale `sqrt(V)` and the same taper weight: `-(nu+1)/2 log(1 + r^2/nu) - log(V)/2` in place of
+`-(r^2 + log V)/2` (`jax/dgsn_jax.py`, data `nu`). `xpsi_box = 50`, `R` as before, no jump
+move. Starts are the section 6 starts (xgq's `Kc = 8` draws, which put object 59 low and
+object 14 in either solution). 300 + 600 per chain.
+
+**Why.** At fixed globals, object 59's 18.5-nat preference between its solutions under the
+Gaussian (section 12) comes mostly from six early-rise epochs at -15 to -8 d. Their residuals
+are 3 to 5 sigma in one solution and 1 to 3.7 in the other, and the top 5 epochs of 108 carry 41
+percent of the |delta log L| (`jax/m59_epochs.py`).
+
+| | Gaussian + R + jump, sec. 11 | Cauchy + R, no jump |
+|---|---|---|
+| divergences (sampling) | 14 / 4000 | **0 / 2400** |
+| object 59, fraction in upper solution, per chain | 0.24 to 1.00 | 0.03, 0.03, 0.03, 0.03 |
+| object 14, `x_psi_dev > 4.2`, per chain | 0.07 to 0.41 | 0.58 to 0.62 |
+| object 38, lower solution, per chain | 0 to 0.03 | 0.98 to 0.99 |
+| max R-hat | 1.315 (object 59) | **1.109** (`x_s` of several objects; 43 > 1.05) |
+| gradients per draw | 524 (plus about 1x for the jump) | 539 to 585 |
+| seconds per draw, one core | about 10 | about 2.6 |
+| ESS / 1e6 grad: `lp__`, `mu_delta`, `b_0`, `c_bar` | 43, 50, 284, 210 | 49, 121, 201, 323 |
+
+Under Cauchy the per-object solutions are no longer barriers. Object 59 crosses 26 to 36 times
+per chain, and all four chains agree to two figures on every object's solution fractions,
+from starts that under the Gaussian stuck for 1000 draws. Max R-hat 1.11 over 600 draws sits
+in the `x_s` block, with no chain separation in the object fractions; more draws are needed to
+call it converged. The posterior is different, because this is a different model: object 38
+moves to the solution the Gaussian rejected, object 14's two solutions become nearly equal, and
+object 30's `x_psi_dev` median rises from about 15 to 19.6 (max 24.8 to 28.6, so the +-50 wall
+is still needed). Mean `lp__` differs from the Gaussian's by definition and is not comparable.
+
+### 14. `Kc = 12` with Student-t (`nu = 4`) measurement errors, no jump moves: best mixing of any `Kc = 12` run
+
+Same as section 13 with `nu = 4`. 300 + 600 per chain, 0 divergences (warmup 17 to 27 per
+chain), 480 to 519 gradients per draw.
+
+- Max R-hat **1.069** (`x_psi_dev.38`), only 2 above 1.05 and 47 above 1.01, from the `Kc = 8`
+  starts with no jump move.
+- ESS per 1e6 gradients: `lp__` 598, `mu_delta` 250, `b_0` 429, `c_bar` 747, `x_psi_dev.59`
+  1545. Against xgq at `Kc = 8` (`lp__` 50, `mu_delta` 15), that is 12x and 17x.
+- Solution crossings per chain: object 14 234 to 245, object 38 55 to 68, object 59 18 to 41.
+  Fractions per chain: object 14 upper 0.54 to 0.59; object 59 upper 0.02 to 0.04; object 38
+  lower 0.64 to 0.86, which is the slowest quantity and the max R-hat.
+- Object 30's `x_psi_dev`: median 19.5 to 19.8, max 24.0 to 26.7. The +-50 wall is needed.
+
+Compared with Cauchy (section 13), the object fractions are close (object 38 is less
+lopsided), with fewer `x_s` R-hat problems and about 5x better `lp__` ESS per gradient. Both
+change the posterior relative to the Gaussian in the same direction. Whether the early-rise
+residuals that the heavy tail discounts are photometric outliers or model misfit is not settled
+by this test.
+
+### 15. `Kc = 12` with a Gaussian + outlier mixture likelihood, no jump moves: mixes as well as Student-t and keeps the quoted errors
+
+Residuals by rest-frame phase over all 3682 epochs, averaged over posterior draws
+(`jax/resid_phase.py`), show no systematic early-rise misfit: the mean residual is within
+0.1 of zero in every phase bin under both the Gaussian and the Student-t. The Gaussian's 3-sigma
+outliers (0.8 percent) sit mostly in the 45 epochs before -15 d (6.7 percent there). Student-t
+`nu = 4` raises the beyond-3-sigma fraction to 3.1 percent at every phase and the rms by about
+30 percent, so it loosens every light curve, not just the outliers.
+
+Mixture: each epoch's likelihood is `(1 - eps) N(r; sigma) + eps N(r; k sigma)`, with
+`eps = 0.01`, `k = 10` (`jax/dgsn_jax.py`, data `mix_eps`, `mix_k`). Same starts and setup as
+sections 13 and 14, 300 + 600 per chain.
+
+| | Gaussian + jump (sec. 11) | Student-t 4 (sec. 14) | mixture 1% x 10 |
+|---|---|---|---|
+| divergences | 14 / 4000 | 0 / 2400 | **0 / 2400** |
+| max R-hat (> 1.05) | 1.315 (51) | 1.069 (2) | **1.059 (2)** |
+| ESS / 1e6 grad: `lp__`, `mu_delta` | 43, 50 | 598, 250 | 306, 207 |
+| object 14 upper, per chain | 0.07 to 0.41 | 0.54 to 0.59 | 0.23 to 0.33 |
+| object 38 lower, per chain | 0 to 0.03 | 0.64 to 0.86 | 0.14 to 0.28 |
+| object 59 upper, per chain | 0.24 to 1.00 | 0.02 to 0.04 | 0.00 to 0.02 |
+| object 30 `x_psi_dev` median | 15 to 18 | 19.6 | 20.2 to 20.6 |
+
+Crossings per chain: object 14 160 to 245, object 38 19 to 65, object 59 2 to 22. The mixture
+keeps the Gaussian for 99 percent of the likelihood weight and still removes the barriers.
+Its object fractions sit between the Gaussian's and Student-t's. Object 30 needs the +-50
+wall under every likelihood tried.
+
+### 16. The mixture run carried on: R-hat does not fall towards 1.01 at 730 draws
+
+Section 15's chains continued with the metric frozen (`--adapt-from`), seeds changed, to 1130,
+1000, 870 and 730 draws. The cloud container was reclaimed three times, so the chains stop at
+different lengths. Every statistic below uses the first 730 draws of each chain.
+
+| | 600 draws (sec. 15) | 730 draws |
+|---|---|---|
+| divergences | 0 / 2400 | 0 / 2920 |
+| max R-hat (> 1.05, > 1.01) | 1.059 (2, 65) | 1.089 (8, 81) |
+| worst | `x_psi_dev.38` | `x_psi_dev.13` 1.089, `x_psi_dev.38` 1.089, `d_dev.60` 1.063 |
+| min bulk ESS | 69 (`x_psi_dev.38`) | 36 (`x_psi_dev.38`) |
+| ESS / 1e6 grad: `lp__`, `mu_delta`, `x_psi_dev.30` | 306, 207, 161 | 334, 201, 48 |
+| object 38 lower, per chain | 0.14 to 0.28 | 0.15 to 0.27 |
+
+Object 38 crosses its two states 29 to 67 times per chain, and the per-chain fractions still
+differ by a factor of two. Object 13 is broad and two-sided (10th to 90th percentile -3.4 to
++3.3 in every chain). Object 30 sits against no wall (maximum 28 against +-50), but its ESS per
+gradient fell to a third. The global quantities mix well. What holds R-hat above 1.01 is the
+slow switching of a few objects' `x_psi` between two states, and 2920 draws does not reach
+the 1.01 bar. Trees stayed at 511 leapfrogs, with no draw saturating at depth 12.
+
+The full training set (442 objects) was started from these chains' last states on
+2026-12-04 (`scripts/xgq_scale.py --seed jax/seeds/kc12-mix-n60.json`). Carried objects
+reproduce their `ll_sn` to 2e-12, and the JAX log density matches Stan's `log_prob` to 2.5e-9
+against an `lp` of 3.2e5 at all four starts, 8e-15 relative. The port gate in CLAUDE.md is
+now stated relative (1e-12), since `lp` grows with the sample.
+
+### 17. Per-chip calibration terms (`kc12-mix-chip-n60`): the bulk unchanged, objects 13 and 38 still switch
+
+Same-night pairs (under 72 min, same band) across ZTF fields/chips disagree beyond their errors.
+Same-chip pairs are the control. `scripts/multifield_pairs.py` collects the pairs and
+`scripts/multifield_varcomp.py` fits the variance terms, over 12,111 disjoint pairs of the
+552-object analysis sample. Each extra (object, band, field/rcid) group is fitted a scale of 2.61%
+(g) / 1.70% (r) and an offset of 584 / 1412 counts, beside a per-exposure 1.8% / 2.1%. Together
+the two group terms are worth 2 dlnL = 526 (g) and 414 (r). `rot_xgq` now samples them per
+non-reference group (`z_zp`, `z_off`, N(0, 1); Eq. chip); `N_grp = 0` is the old density.
+`jax/check_chip.py` passes on the real sixty: relative lp 5.7e-16, gradient 8.4e-13, and z = 0
+gives the old density exactly.
+
+Run: the sixty from `jax/seeds/kc12-mix-n60.json` (section 16's last states) with z = 0, the
+seed's metric padded with 1, 300 warmup + 730 draws per chain, mixture 1% x 10, box 50.
+There are 73 groups over 35 objects.
+
+| | sec. 16 (no chip terms), 730 draws | with chip terms, 730 draws |
+|---|---|---|
+| divergences | 0 / 2920 | 0 / 2920 |
+| max R-hat (> 1.05, > 1.01) | 1.089 (8, 81) | 1.096 (4, 84) |
+| worst | `x_psi_dev.13`, `.38` | `x_psi_dev.13` 1.096, `.28` 1.089, `.38` 1.075 |
+| min bulk ESS | 36 | 29 (`x_psi_dev.28`) |
+| ESS / 1e6 grad: `lp__`, `mu_delta` | 334, 201 | 408, 230 |
+| object 38: lower-state fraction per chain | 0.15 to 0.27 | 0.36, 0.29, 0.00, 0.00 |
+| object 38: crossings per chain | 29 to 67 | 9, 14, 2, 0 |
+| sigma_b g, r (mag) | 0.029-0.031, 0.039-0.042 (seed's last states) | 0.0258, 0.0393 (median) |
+
+For this run, the lower state is cut at the density minimum of the pooled draws: 2.58 for
+object 38 and 1.05 for object 13. Section 16 gives no cut, so the fractions compare only roughly.
+
+The per-chip terms do not resolve the slow switching.
+- Object 13 sits on one chip, so they cannot act on it.
+- Object 38 now switches less, and two chains never visit its lower state. Its upper mode moved
+  from about 3.3 to 4.7.
+- Its g offset is the sample's most significant group term, z_off = -2.17 +- 0.83, about -1270 counts.
+- Most group terms stay near their prior: the posterior sd has median 0.80 for z_zp and 0.86 for
+  z_off.
+- sigma_b falls by about 0.004 mag in g.
+- The global ESS-per-gradient gains are inside the 2x run-to-run spread, so they are not a
+  measurement.
+
+#### 17b. The same run at 8 chains x 3000 draws: max R-hat 1.050, two genuine two-state objects
+
+c1-c4 continue from 730 draws on their frozen metric. c5-c8 start fresh from the same starts with
+seeds 5-8 and 300 warmup. Every chain has 3000 draws, 0 divergences and 511 leapfrogs per draw.
+
+| 8 chains, first | 730 | 1500 | 3000 |
+|---|---|---|---|
+| max R-hat | 1.132 | 1.059 | 1.050 |
+| count > 1.05, > 1.01 (of 550) | 4, 85 | 1, 11 | 0, 4 |
+| min bulk ESS | 45 | 104 | 216 |
+
+At 3000 draws the worst are `x_psi_dev.38` 1.050, `c_dev.38` 1.038, `x_psi_dev.13` 1.032,
+`d_dev.38` 1.012 and `z_off.48` 1.009. c1-c4 alone reach max 1.029.
+
+ESS per 1e6 gradients at 3000 draws (12.3e6 gradients):
+
+| `lp__` | `b_0` | `c_bar` | `mu_delta` | `sigma_b` g, r | `w_coef` min |
+|---|---|---|---|---|---|
+| 364 | 319 | 393 | 168 | 1250, 1640 | 101 |
+
+Each lower state is cut at the density minimum of the pooled draws.
+- **Object 28 is unimodal.** The density at the putative cut is 0.99 of the lower peak, and each
+  chain crosses it 1000+ times. Its R-hat is 1.007 with ESS 911, so its 730-draw showing was only
+  short-chain ESS.
+- **Objects 13 and 38 are genuinely two-state.** At the cut the density falls to 0.11 of the
+  lower peak, and every chain visits both states.
+  - Object 13: modes -3.6 and +2.8. The lower fraction is 0.29 pooled, 0.13 to 0.43 per chain,
+    with 12 to 81 crossings.
+  - Object 38: modes +0.25 and +4.6. The lower fraction is 0.16 pooled, 0.04 to 0.31 per chain,
+    with 6 to 45 crossings.
+- **sigma_b** is g 0.0257 [0.0247, 0.0269] and r 0.0393 [0.0381, 0.0405] mag.
+
+With the per-chip terms, length alone brings the sixty under 1.05 everywhere. 1.01 is not reached,
+and what remains is the slow switching of objects 13 and 38. Output:
+`/tmp/dg-chip/runs/kc12-mix-chip-n60` on the Mac, report `scratch/chip_report_8x3000.txt`.
+
 ## 2026-12-04 — the validation sample out of sample, at the K = 8 globals
 
 `runs/oos-xgq-R-k812-n60` (gitignored; a copy is kept outside the repository).
