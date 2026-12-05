@@ -73,6 +73,7 @@ from dgsn.data.sample import analysis_sample, stage3_sample, training_split
 from dgsn.salt.tracks import per_sn_start
 from dgsn.stan.hier_data import build
 from dgsn.stan.run import fixed_param
+from dgsn.stan.rot_defaults import with_rot_defaults
 
 ROOT = Path(__file__).resolve().parents[1]
 EXE = ROOT / "stan" / "rot_xgq"
@@ -90,6 +91,7 @@ def rel(p: Path) -> str:
 def rung_data(names, kc):
     d = build(list(names), 12, 8, rot=True, k_c=kc)
     d.update(qbar_on=1, qbar_npan=4)
+    d = with_rot_defaults(d)
     return {k: (v.tolist() if isinstance(v, np.ndarray) else v) for k, v in d.items()}
 
 
@@ -182,21 +184,44 @@ def main():
     g.add_argument("--n-per-fifth", type=int)
     g.add_argument("--train", action="store_true")
     ap.add_argument("--src", default="runs/xgq-kc8-k812-n60")
+    ap.add_argument("--seed", default=None,
+                    help="JSON from jax/export_seed.py: a source run sampled outside CmdStan "
+                         "(points, metrics, R and likelihood keys); replaces --src")
     ap.add_argument("--out", default=None)
     ap.add_argument("--time", action="store_true", help="also time a gradient at the target")
     args = ap.parse_args()
 
-    src = ROOT / args.src
-    sdat = json.loads((src / "data.json").read_text())
-    kc = int(sdat["Kc"])
-    if not np.allclose(np.asarray(sdat["R"]), np.eye(len(sdat["R"]))):
-        sys.exit("source R is not the identity; the w_coef slices below assume it is")
     src_names = list(stage3_sample(n_per_fifth=12))
-    again = rung_data(src_names, kc)
-    bad = [k for k in set(sdat) | set(again) if not same(sdat.get(k), again.get(k))]
-    if bad:
-        sys.exit(f"the recipe does not reproduce {src}/data.json: {sorted(bad)}")
-    print(f"recipe reproduces {src.name}/data.json key by key ({len(sdat)} keys)")
+    seed = None
+    if args.seed:
+        # a source sampled by the JAX port: the data are rebuilt by the recipe and
+        # must reproduce the source's fluxes, which the seed carries as checksums
+        seed = json.loads((ROOT / args.seed).read_text())
+        kc = int(seed["data_keys"]["Kc"])
+        sdat = rung_data(src_names, kc)
+        for k, v in seed["data_keys"].items():
+            sdat[k] = v
+        for k, v in seed["checksums"].items():
+            got = float(np.sum(np.asarray(sdat[k], dtype=float)))
+            if abs(got - v) > 1e-9 * max(1.0, abs(v)):
+                sys.exit(f"the recipe does not reproduce the seed's {k}: sum {got!r} against {v!r}")
+        src = ROOT / "runs" / (Path(args.seed).stem + "-src")
+        src.mkdir(parents=True, exist_ok=True)
+        (src / "data.json").write_text(json.dumps(sdat))
+        print(f"recipe reproduces the seed's data (checksums {sorted(seed['checksums'])}); "
+              f"Kc {kc}, mix_eps {sdat['mix_eps']}, xpsi_box {sdat['xpsi_box']}")
+    else:
+        src = ROOT / args.src
+        sdat = with_rot_defaults(json.loads((src / "data.json").read_text()))
+        kc = int(sdat["Kc"])
+        again = rung_data(src_names, kc)
+        bad = [k for k in set(sdat) | set(again) if not same(sdat.get(k), again.get(k))]
+        if bad:
+            sys.exit(f"the recipe does not reproduce {src}/data.json: {sorted(bad)}")
+        print(f"recipe reproduces {src.name}/data.json key by key ({len(sdat)} keys)")
+    # the slices below act on the unrotated coefficients w = R w_coef; the target
+    # keeps the source's R, the likelihood keys and the x_psi wall
+    Rm = np.asarray(sdat["R"], dtype=float)
 
     if args.train:
         names, tag = training_split()[0], "train"
@@ -210,6 +235,8 @@ def main():
     out = ROOT / (args.out or f"runs/xgq-{tag}-k812-n{len(names)}")
     out.mkdir(parents=True, exist_ok=False)
     tdat = rung_data(names, kc)
+    for k in ("R", "mix_eps", "mix_k", "xpsi_box"):
+        tdat[k] = sdat[k]
     (out / "data.json").write_text(json.dumps(tdat))
     print(f"target: {len(names)} objects ({len(src_names)} carried, {len(new)} new), "
           f"N = {tdat['N']} epochs against {sdat['N']}; wrote {rel(out)}")
@@ -228,10 +255,18 @@ def main():
     with tempfile.TemporaryDirectory() as t:
         tmp = Path(t)
         for c in (1, 2, 3, 4):
-            csv = src / f"rot_xgq-{c}.csv"
-            df = pd.read_csv(csv, comment="#")
-            row, n_draw = df.iloc[-1], len(df)
-            del df
+            if seed is None:
+                csv = src / f"rot_xgq-{c}.csv"
+                df = pd.read_csv(csv, comment="#")
+                row, n_draw = df.iloc[-1], len(df)
+                del df
+            else:
+                ch = seed["chains"][c - 1]
+                row = pd.Series({f"{k}.{i + 1}": x for k, v in ch["point"].items()
+                                 for i, x in enumerate(np.atleast_1d(v))})
+                for k in ("c_bar", "b_0", "mu_delta"):
+                    row[k] = float(np.ravel(ch["point"][k])[0])
+                n_draw = ch["draw"]
             # the source point, sum-to-zero blocks re-centred against the
             # six-figure rounding
             p = {"w_coef": vec(row, "w_coef"), "c_bar": row["c_bar"], "b_0": row["b_0"],
@@ -242,6 +277,8 @@ def main():
                 p[k] = v - v.mean()
             ref = gq(src / "data.json", {k: np.asarray(v).tolist() for k, v in p.items()},
                      tmp, f"ref{c}")
+            w_rot = p["w_coef"]
+            p["w_coef"] = Rm @ w_rot
             ll_ref = vec(ref, "ll_sn")
             a_o, ce = vec(ref, "a"), np.r_[ref["c_0"], vec(ref, "c")]
             b_til = p["w_coef"][ib]
@@ -276,7 +313,7 @@ def main():
             w[ib] = b_til + mp * (a_o / k)
             w[idd] = w[idd] + mpsi * ce
             init = {
-                "w_coef": w, "m_peak": T["m_peak"], "sigma_b": p["sigma_b"],
+                "w_coef": Rm.T @ w, "m_peak": T["m_peak"], "sigma_b": p["sigma_b"],
                 "x_p_dev": T["x_p"] - mp, "x_psi_dev": T["x_psi"] - mpsi,
                 "b_0": T["xs"].mean() * rs, "x_s": T["xs"] - T["xs"].mean(),
                 "c_bar": T["colr"].mean(), "c_dev": T["colr"] - T["colr"].mean(),
@@ -290,7 +327,8 @@ def main():
             carried = np.array([pos[x] for x in names if x in pos])
             idx = np.array([i for i, x in enumerate(names) if x in pos])
             d = ll_new[idx] - ll_ref[carried]
-            dl_csv = np.abs(ll_ref - vec(row, "ll_sn")).max()
+            dl_csv = (np.abs(ll_ref - vec(row, "ll_sn")).max() if seed is None
+                      else float("nan"))
             passed = np.abs(d).max() < 1e-6 and np.isfinite(ll_new).all()
             ok &= passed
             print(f"chain {c} (source draw {n_draw}): carried max|d ll_sn| "
@@ -299,7 +337,10 @@ def main():
                   f"|a| factor {k:.6f}; source row vs CSV ll {dl_csv:.1e}  "
                   f"{'PASS' if passed else 'FAIL'}")
             # the metric
-            m, step = metric_row(csv)
+            if seed is None:
+                m, step = metric_row(csv)
+            else:
+                m, step = np.asarray(ch["inv_metric"], dtype=float), float(ch["stepsize"])
             mt = carry_metric(m, len(p["w_coef"]), src_names, names)
             (out / f"metric-{c}.json").write_text(json.dumps({"inv_metric": mt.tolist()}))
             (out / f"stepsize-{c}.txt").write_text(f"{step}\n")

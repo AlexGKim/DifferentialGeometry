@@ -14,6 +14,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 from cmdstanpy import CmdStanModel
+from dgsn.stan.rot_defaults import rot_data_file
 
 ROOT = Path(__file__).resolve().parents[1]
 STAN = ROOT / "stan"
@@ -31,6 +32,7 @@ def main():
     ap.add_argument("--draws", type=int, default=8)
     a = ap.parse_args()
     run = ROOT / a.run
+    dfile = rot_data_file(run / "data.json")
     opts = {"STAN_THREADS": True}
     if sys.platform == "darwin" and Path("/usr/bin/clang++").exists():
         opts["CXX"] = "/usr/bin/clang++"
@@ -59,8 +61,8 @@ def main():
             if b in STZ:
                 v = v - v.mean()        # CSVs carry 8 figures; the constraint wants 0
             p[b] = v.tolist() if len(cols) > 1 else float(v[0])
-        t = time.time(); lf = fast.log_prob(p, str(run / "data.json"), sig_figs=18); tf += time.time() - t
-        t = time.time(); ls = slow.log_prob(p, str(run / "data.json"), sig_figs=18); ts += time.time() - t
+        t = time.time(); lf = fast.log_prob(p, dfile, sig_figs=18); tf += time.time() - t
+        t = time.time(); ls = slow.log_prob(p, dfile, sig_figs=18); ts += time.time() - t
         gf, gs = lf.iloc[0, 1:].to_numpy(float), ls.iloc[0, 1:].to_numpy(float)
         worst_lp = max(worst_lp, abs(lf.iloc[0, 0] - ls.iloc[0, 0]))
         worst_g = max(worst_g, np.max(np.abs(gf - gs)) / np.max(np.abs(gs)))

@@ -10,7 +10,7 @@ ap = argparse.ArgumentParser()
 ap.add_argument('--data', required=True); ap.add_argument('--init', required=True)
 ap.add_argument('--warmup', type=int, default=300); ap.add_argument('--draws', type=int, default=600)
 ap.add_argument('--max-depth', type=int, default=12); ap.add_argument('--seed', type=int, default=1)
-ap.add_argument('--out', required=True); ap.add_argument('--delta', type=float, default=0.8); ap.add_argument('--modejump', default=None); ap.add_argument('--jumpall', default=None); ap.add_argument('--jump-every', type=int, default=2); ap.add_argument('--adapt-from', default=None)
+ap.add_argument('--out', required=True); ap.add_argument('--delta', type=float, default=0.8); ap.add_argument('--modejump', default=None); ap.add_argument('--jumpall', default=None); ap.add_argument('--jump-every', type=int, default=2); ap.add_argument('--adapt-from', default=None); ap.add_argument('--tag', default=''); ap.add_argument('--metric-from', default=None); ap.add_argument('--stepsize', type=float, default=1e-3)
 A = ap.parse_args(); os.makedirs(A.out, exist_ok=True)
 TD = build(json.load(open(A.data))); logp, constrain, dim = make_logp(TD)
 PREV = None
@@ -21,8 +21,13 @@ if os.path.exists(f'{A.out}/draws.csv') and not A.warmup:      # resume after a 
     x = jnp.asarray(unconstrain(TD, p0)); A.seed += 1000 + len(PREV)
 else:
     x = jnp.asarray(unconstrain(TD, json.load(open(A.init))))
-h = -np.diag(np.asarray(jax.jit(jax.hessian(logp))(x)))
-imm = jnp.asarray(np.where(h > 0, 1 / np.maximum(h, 1e-12), 1.0).clip(1e-10, 10.0))
+MF = A.metric_from or (A.adapt_from if not A.warmup else None)
+if MF:      # xgq_scale.py's metric-c.json or a resume's adapt.json; the dense Hessian is too big at large N
+    imm = jnp.asarray(json.load(open(MF))['inv_metric'])
+    assert imm.shape == (dim,), f'metric has {imm.shape[0]} entries, the model {dim}'
+else:
+    h = -np.diag(np.asarray(jax.jit(jax.hessian(logp))(x)))
+    imm = jnp.asarray(np.where(h > 0, 1 / np.maximum(h, 1e-12), 1.0).clip(1e-10, 10.0))
 MV = None
 if A.modejump:
     from modejump import make_G, build_move
@@ -42,7 +47,7 @@ ib, tb, w = 75, 50, 25; ends = []; s = ib
 while s + w + tb <= A.warmup:
     nw = w if s + 3 * w + tb <= A.warmup else A.warmup - tb - s
     ends.append(s + nw); s += nw; w *= 2
-eps = 1e-3; da = da_init(eps); win = []; t0 = time.time(); rows = []
+eps = A.stepsize; da = da_init(eps); win = []; t0 = time.time(); rows = []
 def run(it, e, m):
     global st, key
     key, sk = jax.random.split(key); st, info = step(sk, st, e, m)

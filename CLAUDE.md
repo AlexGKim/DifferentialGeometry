@@ -163,10 +163,14 @@ figures where the sampling comparison could not see it at all.
 
 ## Stack
 
-Stan, and only Stan, for the model: the forward map, the likelihood and the
-sampler are one `functions` block under `stan/`, `#include`d by each program
-(`model-definition.tex` §5). Python (`src/dgsn/`) builds data, drives
-`cmdstanpy` and reads output; it evaluates no basis, quadrature or clamp.
+Sample with whatever runs efficiently. The JAX port under `jax/` (BlackJAX
+NUTS) is currently about 5x faster per gradient than CmdStan on one core.
+The Stan programs under `stan/` remain the reference definition of the model:
+the forward map and likelihood are one `functions` block `#include`d by each
+program (`model-definition.tex` §5), and any other implementation must match the
+Stan program's `log_prob` to 1e-12 relative (1e-9 absolute at sixty
+objects) at stored draws before its results are used.
+Python (`src/dgsn/`) builds data, drives the samplers and reads output.
 `sncosmo` synthesises the SALT2 and Hsiao templates that place the start of
 the fit and measure the floors. No neural networks: the global functions are
 basis expansions.

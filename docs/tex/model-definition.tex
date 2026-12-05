@@ -709,10 +709,13 @@ and its smoothing need not be gentle.
 \label{sec:inference}
 
 The posterior is sampled with the no-U-turn Hamiltonian Monte Carlo sampler
-\citep{Hoffman2011} in \texttt{cmdstan} \citep{Carpenter2017}, and the forward map of
-Section~\ref{sec:staging} is the same \texttt{Stan} code: there is no second implementation,
-and it is checked against closed forms and against finite differences of its own log
-density. Global coefficients, per-supernova parameters and the hyperparameters below
+\citep{Hoffman2011}. The model is defined by its \texttt{Stan} program
+\citep{Carpenter2017}, whose forward map is that of Section~\ref{sec:staging} and is
+checked against closed forms and against finite differences of its own log density.
+Sampling may run on any implementation that is faster, provided its log density matches
+the \texttt{Stan} program's to $10^{-12}$ relative at stored draws; at present that is a port to
+\texttt{JAX} \citep{2021ascl.soft11002B} sampled with \texttt{BlackJAX}
+\citep{2024arXiv240210797C}, using \texttt{Stan}'s windowed warmup. Global coefficients, per-supernova parameters and the hyperparameters below
 are sampled jointly: $2K_{\psi} + 2K_{q} - 4$ coefficients, six parameters for each
 training supernova, and the scalars. Nothing is profiled or held at a point estimate. The
 per-supernova parameters are incidental in the sense of \citet{Neyman1948}, and maximizing
