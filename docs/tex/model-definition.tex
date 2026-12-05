@@ -619,6 +619,33 @@ program that omits the term; the implementation therefore reports $-\chi^{2}/2$ 
 archive's errors alone alongside it, unchanged in meaning, so that figures quoted for
 earlier runs remain usable.
 
+A supernova in the overlap of \ztf\ fields is measured on each (field, \texttt{rcid}) against
+its own reference image, so each carries its own baseline and zero point. Let $k(i)$ label
+the group of epoch $i$, one (object, band, field/\texttt{rcid}), and let $k = 0$ be the group
+with the most epochs in each (object, band). For $k(i) \neq 0$, $\hat f_{i}$ in
+\eqref{eq:like} becomes
+\begin{equation}
+  \hat f_{i} \;\to\; \bigl(1 + s_{b(i)}\,\zeta_{k(i)}\bigr)\,\hat f_{i} + o_{b(i)}\,\eta_{k(i)} ,
+  \qquad \zeta_{k},\ \eta_{k} \sim \mathcal{N}(0, 1) ,
+  \label{eq:chip}
+\end{equation}
+and the reference group is left as it is, its zero point being $\peakmag$ and $\colr$
+themselves. The widths are measured, not fitted: $(s_{g}, s_{r}) = (0.0275, 0.0191)$ and
+$(o_{g}, o_{r}) = (601, 1450)$ in flux units at $\zp$. They come from a Gaussian
+variance-components fit to $12{,}053$ disjoint pairs of same-band epochs under $72$~min apart,
+where $\hat f$ cancels, over the analysis sample (\texttt{scripts/multifield\_pairs.py}).
+The fit is a per-exposure fractional term, a per-group scale and a per-group offset, taken
+jointly per band; the per-group scale is worth $2\Delta\ln\mathcal{L} = 590$ in $g$ and $480$
+in $r$ over the per-exposure term alone. A scale shared by one \texttt{rcid} across objects
+removes little of it, so the term belongs to the object on that chip. $\zeta$ and $\eta$ are
+sampled rather than marginalised, because the outlier mixture does not factor under a
+correlated covariance.
+
+The same pairs qualify the calibration claim above. It holds at the faint end, but bright
+pairs on one chip scatter by $1.75\%$ in $g$ and $1.95\%$ in $r$ per exposure beyond
+$\sigma_{f}$. $\sigma_{b}$ therefore carries that much measurement error as well as model
+error, which sets a floor under it whatever the orders.
+
 Two intervals bound where the modeling functions of Section~\ref{sec:traversal} are
 defined, and the posterior respects neither: $\tmax$ can carry an epoch's phase outside
 $[\phase_{\min}, \phase_{\max}]$, and $\xstretch$ can carry $\arc(\phase_{\max})$ past

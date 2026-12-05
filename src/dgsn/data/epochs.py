@@ -47,4 +47,9 @@ def likelihood_epochs(name: str, t0: float, z: float, root: Path | None = None) 
         n_g=int((sel["filter"] == "ztfg").sum()),
         n_r=int((sel["filter"] == "ztfr").sum()),
         n_g_prepeak=int(((sel["filter"] == "ztfg") & (sel.mjd < t0)).sum()),
+        # The (field, rcid) each epoch was measured on: its difference image's
+        # reference, and so its baseline and zero point.  Read by
+        # dgsn.stan.chip_groups for rot_xgq's per-chip calibration terms.
+        group=(sel.field_id.astype(int).astype(str) + "/"
+               + sel.rcid.astype(int).astype(str)).to_numpy(),
     )

@@ -191,6 +191,27 @@ data {
   real<lower=0, upper=1> mix_eps;
   real<lower=1> mix_k;
   real<lower=0> xpsi_box;
+  // Per-chip calibration (2026-12-05).  A supernova in the overlap of ZTF
+  // fields is measured against a different reference image on each
+  // (field, rcid), and same-night pairs across two of them disagree beyond
+  // their errors by a flux scale and an offset that are coherent over the
+  // whole light curve: fitted to 12,053 disjoint pairs, sigma 2.75% and 601
+  // counts in g, 1.91% and 1450 counts in r, worth 2 dlnL of 590 and 480
+  // over a per-exposure term alone (scripts/multifield_pairs.py; same-chip
+  // pairs are the control).  Little of it is shared by a quadrant across
+  // objects, so it belongs to the object on that chip.
+  //
+  // One group is one (object, band, field/rcid).  The group with the most
+  // epochs in each (object, band) is the reference, grp = 0, and carries no
+  // term: its scale is m_peak and colr.  Every other group k multiplies the
+  // model flux by 1 + zp_sd[b] z_zp[k] and adds off_sd[b] z_off[k], with
+  // z ~ N(0, 1).  Sampled rather than marginalised because the outlier
+  // mixture does not factor under a correlated covariance.  N_grp = 0, or
+  // both sd zero, is every run before 2026-12-05.
+  int<lower=0> N_grp;
+  array[N] int<lower=0, upper=N_grp> grp;
+  vector<lower=0>[2] zp_sd;
+  vector<lower=0>[2] off_sd;
 }
 transformed data {
 #include dgsn_grid_tdata.stan
@@ -425,6 +446,9 @@ parameters {
   // calibrated test of whether the mode earns its place, in magnitudes
   // rather than in nats.
   vector<lower=0>[2] sigma_b;
+  // Per-chip calibration, non-centred; see the data block.
+  vector[N_grp] z_zp;
+  vector[N_grp] z_off;
 }
 transformed parameters {
   vector[N_sn] delta_t = mu_delta + d_dev;
@@ -623,6 +647,8 @@ model {
   d_dev ~ normal(0, d_sd);   // see the declaration; mu_delta is flat on its box
   x_p_dev ~ uniform(-20, 20);     // the whole amplitude; no mean to bound
   x_psi_dev ~ uniform(-xpsi_box, xpsi_box);   // the whole amplitude; no mean to bound
+  z_zp ~ std_normal();
+  z_off ~ std_normal();
   // c_dev has no prior and needs none: colour is the only placement direction
   // the forward map does not clamp, so a runaway inside the sum-to-zero
   // hyperplane drives a predicted r flux to infinity where the Gaussian-in-
@@ -632,8 +658,17 @@ model {
   // partial_sum_floor_rot_fast is partial_sum_floor_rot with the forward map
   // vectorised; same arithmetic, see dgsn_functions.stan.  Generated
   // quantities keep the scalar path, which is not differentiated.
+  // Per epoch: 1 and 0 on reference groups, so that N_grp = 0 is the old density.
+  vector[N] g_scale = rep_vector(1, N);
+  vector[N] g_add = rep_vector(0, N);
+  for (i in 1:N) {
+    if (grp[i] > 0) {
+      g_scale[i] += zp_sd[band[i]] * z_zp[grp[i]];
+      g_add[i] = off_sd[band[i]] * z_off[grp[i]];
+    }
+  }
   target += reduce_sum(partial_sum_floor_rot_mix, sn_index, grainsize,
-                       dt, f, sig_f, MAG2FRAC * sigma_b[band], band,
+                       dt, f, sig_f, MAG2FRAC * sigma_b[band], g_scale, g_add, band,
                        start, stop, z,
                        m_peak, colr, x_s_tot, x_p, x_psi, delta_t, alpha,
                        a, b, c, d, pmin, pmax, smin, smax, eps, eps_t, eps_s, zp,
@@ -702,14 +737,22 @@ generated quantities {
         Kq, vlo, vhi, delta_p, Kpsi, ulo, uhi, delta, m, J,
         edges_v, Xv_nodes, jacw_v, edges_u, Xu_nodes, jacw_u, xg, wg, P0, T,
         anchor_v);
-    lp_sn[n] = -0.5 * neg2_loglike(f[lo:hi], sig_f[lo:hi], exp(lf[:, 1]), exp(lf[:, 2]));
+    // The model flux with the per-chip terms applied: what the likelihood
+    // compares with f.  Identical to exp(lf[:, 1]) when N_grp = 0.
+    vector[hi - lo + 1] fh = exp(lf[:, 1]);
+    for (i in lo:hi) {
+      if (grp[i] > 0)
+        fh[i - lo + 1] = (1 + zp_sd[band[i]] * z_zp[grp[i]]) * fh[i - lo + 1]
+                         + off_sd[band[i]] * z_off[grp[i]];
+    }
+    lp_sn[n] = -0.5 * neg2_loglike(f[lo:hi], sig_f[lo:hi], fh, exp(lf[:, 2]));
     {
       vector[hi - lo + 1] sfr = MAG2FRAC * sigma_b[band[lo:hi]];
       vector[hi - lo + 1] V = square(sig_f[lo:hi]) + square(sfr .* f[lo:hi]);
       ll_sn[n] = -0.5 * neg2_loglike_mix(f[lo:hi], sig_f[lo:hi],
-                                         exp(lf[:, 1]), exp(lf[:, 2]), sfr, mix_eps, mix_k);
-      chi2_sn[n] = sum(exp(lf[:, 2]) .* square(f[lo:hi] - exp(lf[:, 1])) ./ V);
-      resid_z[lo:hi] = (f[lo:hi] - exp(lf[:, 1])) ./ sqrt(V);
+                                         fh, exp(lf[:, 2]), sfr, mix_eps, mix_k);
+      chi2_sn[n] = sum(exp(lf[:, 2]) .* square(f[lo:hi] - fh) ./ V);
+      resid_z[lo:hi] = (f[lo:hi] - fh) ./ sqrt(V);
       s_epoch[lo:hi] = lf[:, 3];
     }
     for (i in 1:(hi - lo + 1)) {
