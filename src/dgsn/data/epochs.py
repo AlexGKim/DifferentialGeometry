@@ -42,6 +42,11 @@ def likelihood_epochs(name: str, t0: float, z: float, root: Path | None = None) 
         f=sel.flux.to_numpy(dtype=float),
         sig_f=sel.flux_err.to_numpy(dtype=float),
         band=sel["filter"].map(BAND_INDEX).to_numpy(dtype=int),
+        # The exposure's ZTF field and readout channel.  With the band they
+        # name the reference image the difference was taken against, and so
+        # the group whose calibration the epochs share (Eq. (chip)).
+        field_id=sel.field_id.to_numpy(dtype=int),
+        rcid=sel.rcid.to_numpy(dtype=int),
         z=float(z),
         m_bright=m_bright,
         n_g=int((sel["filter"] == "ztfg").sum()),

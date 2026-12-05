@@ -39,7 +39,8 @@ def build(names, k_psi: int, k_q: int, grainsize: int = 1, m_per_side: int = D.M
           sample=None, R=None, mode: bool = True, trav: bool = True,
           prior_shape: int = 0, sigma_q=None, sigma_psi=None, alpha_q=None,
           alpha_psi=None, nu_coef: float = 1.0, free_mean: bool = True,
-          k_a=None, k_c=None, d_sd: float = 3.0, rot: bool = False) -> dict:
+          k_a=None, k_c=None, d_sd: float = 3.0, rot: bool = False,
+          chip: bool = False) -> dict:
     """The data block of ``hier.stan`` for the objects ``names``.
 
     ``mode=False`` is for ``hier_nomode.stan``, where Eq. (curvlin) carries no
@@ -47,7 +48,9 @@ def build(names, k_psi: int, k_q: int, grainsize: int = 1, m_per_side: int = D.M
     and ``R`` with it."""
     sample = analysis_sample() if sample is None else sample
     dt, f, sig_f, band, z, m_bright, start, stop = [], [], [], [], [], [], [], []
+    grp, gstart, gstop = [], [], []
     pos = 1
+    gpos = 1
     for name in names:
         row = sample.loc[name]
         ep = likelihood_epochs(name, row.t0, row.redshift)
@@ -55,6 +58,13 @@ def build(names, k_psi: int, k_q: int, grainsize: int = 1, m_per_side: int = D.M
         dt.append(ep["dt"]); f.append(ep["f"]); sig_f.append(ep["sig_f"]); band.append(ep["band"])
         z.append(ep["z"]); m_bright.append(ep["m_bright"])
         start.append(pos); stop.append(pos + n - 1); pos += n
+        # Eq. (chip)'s groups: one per (band, field, rcid) within the object,
+        # numbered contiguously across objects so that object n owns
+        # gstart[n]..gstop[n].
+        keys = list(zip(ep["band"], ep["field_id"], ep["rcid"]))
+        local = {k: i for i, k in enumerate(dict.fromkeys(keys))}
+        grp.append(np.array([gpos + local[k] for k in keys], dtype=int))
+        gstart.append(gpos); gstop.append(gpos + len(local) - 1); gpos += len(local)
     data = D.grid_data(k_psi=k_psi, k_q=k_q, m_per_side=m_per_side)
     data.update(
         N_sn=len(names), N=pos - 1,
@@ -87,6 +97,12 @@ def build(names, k_psi: int, k_q: int, grainsize: int = 1, m_per_side: int = D.M
     # built without naming them reproduces every run on record.
     ka, kc = _mode_orders(k_psi, k_q, k_a, k_c)
     data.update(Ka=int(ka), Kc=int(kc), d_sd=float(d_sd))
+    # Eq. (chip)'s calibration groups, read only by stan/rot_xgq_chip.stan.
+    # Added only on request so that every data.json on record is reproduced
+    # key by key by a call that does not name it.
+    if chip:
+        data.update(G=gpos - 1, grp=np.concatenate(grp), gstart=np.array(gstart),
+                    gstop=np.array(gstop))
     return data
 
 

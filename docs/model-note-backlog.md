@@ -1635,3 +1635,26 @@ argued as costless on the grounds that NUTS stops at the U-turn when it can.
 That is true and incomplete: the cap also sets the worst case when the
 sampler cannot, so a cap of 12 doubles the wall-clock of a run that
 saturates. Both halves belong in the decision.
+
+## Eq. (chip): what was left out, and what to check (2026-12-05)
+
+- **Additive group offset.** `scripts/chip_variance.py` also fits a shared
+  flux offset per group, `sigma_a`. Given `sigma_c` it adds `2 dlnL` = 56 in
+  `g` and 74 in `r`, with `sigma_a` ~ 600 and ~1450 flux units, and in `r` it
+  takes `sigma_c` from 0.026 to 0.019. Eq. (chip) carries only the scale. The
+  additive term would be a second rank-one update per group, `sigma_a^2 1 1'`,
+  so rank two and still O(n), if a fit shows residual group offsets at faint
+  flux.
+- **Common mode.** Pairs see only differences between groups, so `s_b` is
+  the spread of groups about an object's common level. Eq. (chip) treats each
+  group as independent and so also widens the object's mean level by
+  `s_b / sqrt(n_groups)`. That goes into `m_peak`'s error, which is honest
+  for a calibration term but is not what the pairs measured.
+- **The test.** Fit `rot_xgq_chip` against `rot_xgq` on the stage-3 sixty,
+  using the same starts. Read `sigma_c` against the pair values above, and
+  `sigma_b` falling, by roughly the quadrature removal of the coherent part,
+  and `chip_hat` (each group's conditional offset) against the
+  `offsets.csv` of `scripts/multifield_pairs.py`.
+- **Not in the JAX path.** `DG-speed`'s `jax/warm_nuts.py` (stage 4, run
+  separately) has its own likelihood and does not see this.
+

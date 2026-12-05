@@ -619,6 +619,39 @@ program that omits the term; the implementation therefore reports $-\chi^{2}/2$ 
 archive's errors alone alongside it, unchanged in meaning, so that figures quoted for
 earlier runs remain usable.
 
+The epochs of one object and band fall in groups $\gamma$, one per \ztf\ field and
+readout channel, each differenced against its own reference image and so sharing its
+calibration. A group's flux carries a common fractional offset $c_{\gamma}\sim
+\mathcal{N}(0, s_{b}^{2})$, $s_{b} = 0.4\ln10\,\sigma_{c,b}$, which, marginalised, replaces
+the diagonal $V$ of \eqref{eq:like} on each group's block by
+\begin{equation}
+  V_{\gamma} = \mathrm{diag}(V_{i})_{i\in\gamma} + s_{b}^{2}\,f_{\gamma}f_{\gamma}^{\top} ,
+  \label{eq:chip}
+\end{equation}
+blocks of different groups independent, $f_{\gamma}$ the observed fluxes for the reason
+the floor rides on them. With $A_{\gamma} = \sum_{i\in\gamma} f_{i}^{2}/V_{i}$ and
+$B_{\gamma} = \sum_{i\in\gamma} (f_{i}-\hat f_{i})f_{i}/V_{i}$, the matrix determinant lemma
+and Sherman--Morrison give the group's contribution to $-2\ln\mathcal{L}$ as that of
+\eqref{eq:like} less $s_{b}^{2}B_{\gamma}^{2}/(1+s_{b}^{2}A_{\gamma})$ plus
+$\ln(1+s_{b}^{2}A_{\gamma})$, exact and linear in the epochs, and equal to
+\eqref{eq:like} at $\sigma_{c} = 0$. $\sigma_{c,b}$ is one fitted scalar per band with the
+prior of $\sigma_{b}$; it is identified by objects with more than one group in a band, 35 of
+the sixty, and for the rest it widens the amplitude.
+
+The term is measured without the model. In two epochs of a group pair taken within
+$72$~min the curve cancels, and the variance components of their differences
+(\texttt{scripts/chip\_variance.py}, $12\,053$ disjoint pairs) put a per-exposure excess of
+$0.018$ ($g$) and $0.020$ ($r$) in flux fraction beside $s_{g} = 0.029$ and
+$s_{r} = 0.026$, the group term raising $2\ln\mathcal{L}$ by $590$ and $480$ for one
+parameter each. A diagonal $V$ can hold such an offset only as independent per-epoch
+scatter, counting one fact many times, and the per-exposure part is measurement, not model,
+so $\sigma_{b}$ cannot fall below it however good $K_{q}$ and $K_{\psi}$ are. At the last
+draws of \texttt{runs/xgq-kc8-k812-n60}, fitted without \eqref{eq:chip}, walking
+$\sigma_{c}$ up with all else held raises $\ln\mathcal{L}$ by $24$ to $37$ at
+$\sigma_{c,g} = 0.02$~mag and by $3$ to $9$ at $\sigma_{c,r} = 0.01$
+(\texttt{scripts/chip\_gate.py}), which is direction, not a fit.
+\texttt{stan/rot\_xgq\_chip.stan} implements it.
+
 Two intervals bound where the modeling functions of Section~\ref{sec:traversal} are
 defined, and the posterior respects neither: $\tmax$ can carry an epoch's phase outside
 $[\phase_{\min}, \phase_{\max}]$, and $\xstretch$ can carry $\arc(\phase_{\max})$ past

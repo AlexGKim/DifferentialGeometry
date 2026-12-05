@@ -964,4 +964,106 @@ functions {
     }
     return -0.5 * total;
   }
+
+  // ---- Eq. (chip): a calibration offset shared by a group of epochs ------
+  // Added 2026-12-05.  Nothing above this line changes; these names are used
+  // only by rot_xgq_chip.stan.
+  //
+  // Each difference image is taken against one reference per (band, field,
+  // rcid), so the epochs of a group share that reference's calibration and
+  // PSF match.  Same-night pairs, where the model curve cancels, measure it
+  // (scripts/chip_variance.py): a fractional scale common to the group, of
+  // 0.0275 in g and 0.019 to 0.026 in r, on top of a per-exposure fractional
+  // excess the diagonal floor already carries.  A diagonal term cannot hold a
+  // coherent offset; it spends it as independent per-epoch scatter.
+  //
+  // Marginalised, a group scale (1 + c_g), c_g ~ N(0, s_g^2), adds s_g^2 f f'
+  // to the group's block of the covariance, f the OBSERVED flux for the same
+  // reason the floor rides on it: V stays data but for scalars per band.
+  // With D the diagonal of Eq. (like), r = f - f_hat, and the taper weight w
+  // folded into both factors, per group
+  //
+  //   A = sum w f^2 / D ,   B = sum w r f / D ,
+  //   r' V^-1 r = sum w r^2 / D - s^2 B^2 / (1 + s^2 A) ,
+  //   log det V = sum w log D + log(1 + s^2 A) ,
+  //
+  // the matrix determinant lemma and Sherman-Morrison, exact, O(n).  At
+  // s = 0 this IS neg2_loglike_floor, term for term.  Groups are disjoint,
+  // so the blocks are independent and the object's -2 ln L is their sum.
+  //
+  // grp is the group of each epoch numbered 1..ng within the object; schip
+  // is per epoch, 0.4 ln10 sigma_c[band], constant within a group because a
+  // group lies in one band.
+  real neg2_loglike_chip(vector f, vector sig_f, vector f_hat, vector w,
+                         vector sfrac, vector schip, array[] int grp, int ng) {
+    int n = num_elements(f);
+    vector[n] D = square(sig_f) + square(sfrac .* f);
+    vector[n] r = f - f_hat;
+    vector[ng] A = rep_vector(0, ng);
+    vector[ng] B = rep_vector(0, ng);
+    vector[ng] s2 = rep_vector(0, ng);
+    real total = sum(w .* (square(r) ./ D + log(D)));
+    for (i in 1:n) {
+      A[grp[i]] += w[i] * square(f[i]) / D[i];
+      B[grp[i]] += w[i] * r[i] * f[i] / D[i];
+      s2[grp[i]] = square(schip[i]);
+    }
+    return total - sum(s2 .* square(B) ./ (1 + s2 .* A)) + sum(log1p(s2 .* A));
+  }
+
+  // The conditional mean of each group's fractional offset c_g given the
+  // residuals, s^2 B / (1 + s^2 A): what the marginalisation integrated over,
+  // reported so the offsets can be read against the pair measurement.
+  vector chip_offset(vector f, vector sig_f, vector f_hat, vector w,
+                     vector sfrac, vector schip, array[] int grp, int ng) {
+    int n = num_elements(f);
+    vector[n] D = square(sig_f) + square(sfrac .* f);
+    vector[ng] A = rep_vector(0, ng);
+    vector[ng] B = rep_vector(0, ng);
+    vector[ng] s2 = rep_vector(0, ng);
+    for (i in 1:n) {
+      A[grp[i]] += w[i] * square(f[i]) / D[i];
+      B[grp[i]] += w[i] * (f[i] - f_hat[i]) * f[i] / D[i];
+      s2[grp[i]] = square(schip[i]);
+    }
+    return s2 .* B ./ (1 + s2 .* A);
+  }
+
+  // partial_sum_floor_rot_fast with Eq. (chip): the same fast forward map,
+  // neg2_loglike_chip in place of neg2_loglike_floor.  gstart[n] is object
+  // n's first global group; grp is global and made local here.
+  real partial_sum_chip_rot(array[] int sn, int first, int last,
+                   vector dt, vector f, vector sig_f, vector sfrac,
+                   vector schip, array[] int grp, array[] int gstart,
+                   array[] int gstop, array[] int band,
+                   array[] int start, array[] int stop, vector z,
+                   vector m_peak, vector colr, vector x_s, vector x_p, vector x_psi,
+                   vector delta_t, vector alpha,
+                   vector a, vector b, vector c, vector d,
+                   real pmin, real pmax, real smin, real smax,
+                   real eps, real eps_t, real eps_s, real zp,
+                   int Kq, real vlo, real vhi, real delta_p,
+                   int Kpsi, real ulo, real uhi, real delta,
+                   int m, int J, vector edges_v, matrix Xv_nodes, vector jacw_v,
+                   vector edges_u, matrix Xu_nodes, vector jacw_u,
+                   vector xg, vector wg, row_vector P0, matrix T,
+                   row_vector anchor) {
+    real total = 0;
+    for (n in sn) {
+      int lo = start[n];
+      int hi = stop[n];
+      array[hi - lo + 1] int gl;
+      matrix[hi - lo + 1, 4] lf = log_flux_rot_fast(dt[lo:hi], band[lo:hi], z[n],
+          m_peak[n], colr[n], x_s[n], x_p[n], x_psi[n], delta_t[n], alpha[n],
+          a, b, c, d, pmin, pmax, smin, smax, eps, eps_t, eps_s, zp,
+          Kq, vlo, vhi, delta_p, Kpsi, ulo, uhi, delta, m, J,
+          edges_v, Xv_nodes, jacw_v, edges_u, Xu_nodes, jacw_u, xg, wg, P0, T,
+          anchor);
+      for (i in lo:hi) gl[i - lo + 1] = grp[i] - gstart[n] + 1;
+      total += neg2_loglike_chip(f[lo:hi], sig_f[lo:hi], exp(lf[:, 1]),
+                                 exp(lf[:, 2]), sfrac[lo:hi], schip[lo:hi],
+                                 gl, gstop[n] - gstart[n] + 1);
+    }
+    return -0.5 * total;
+  }
 }
