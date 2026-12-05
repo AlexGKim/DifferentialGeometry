@@ -3871,6 +3871,42 @@ The per-chip terms do not resolve the slow switching.
 - The global ESS-per-gradient gains are inside the 2x run-to-run spread, so they are not a
   measurement.
 
+#### 17b. The same run at 8 chains x 3000 draws: max R-hat 1.050, two genuine two-state objects
+
+c1-c4 continue from 730 draws on their frozen metric. c5-c8 start fresh from the same starts with
+seeds 5-8 and 300 warmup. Every chain has 3000 draws, 0 divergences and 511 leapfrogs per draw.
+
+| 8 chains, first | 730 | 1500 | 3000 |
+|---|---|---|---|
+| max R-hat | 1.132 | 1.059 | 1.050 |
+| count > 1.05, > 1.01 (of 550) | 4, 85 | 1, 11 | 0, 4 |
+| min bulk ESS | 45 | 104 | 216 |
+
+At 3000 draws the worst are `x_psi_dev.38` 1.050, `c_dev.38` 1.038, `x_psi_dev.13` 1.032,
+`d_dev.38` 1.012 and `z_off.48` 1.009. c1-c4 alone reach max 1.029.
+
+ESS per 1e6 gradients at 3000 draws (12.3e6 gradients):
+
+| `lp__` | `b_0` | `c_bar` | `mu_delta` | `sigma_b` g, r | `w_coef` min |
+|---|---|---|---|---|---|
+| 364 | 319 | 393 | 168 | 1250, 1640 | 101 |
+
+Each lower state is cut at the density minimum of the pooled draws.
+- **Object 28 is unimodal.** The density at the putative cut is 0.99 of the lower peak, and each
+  chain crosses it 1000+ times. Its R-hat is 1.007 with ESS 911, so its 730-draw showing was only
+  short-chain ESS.
+- **Objects 13 and 38 are genuinely two-state.** At the cut the density falls to 0.11 of the
+  lower peak, and every chain visits both states.
+  - Object 13: modes -3.6 and +2.8. The lower fraction is 0.29 pooled, 0.13 to 0.43 per chain,
+    with 12 to 81 crossings.
+  - Object 38: modes +0.25 and +4.6. The lower fraction is 0.16 pooled, 0.04 to 0.31 per chain,
+    with 6 to 45 crossings.
+- **sigma_b** is g 0.0257 [0.0247, 0.0269] and r 0.0393 [0.0381, 0.0405] mag.
+
+With the per-chip terms, length alone brings the sixty under 1.05 everywhere. 1.01 is not reached,
+and what remains is the slow switching of objects 13 and 38. Output:
+`/tmp/dg-chip/runs/kc12-mix-chip-n60` on the Mac, report `scratch/chip_report_8x3000.txt`.
+
 ## 2026-12-04 — the validation sample out of sample, at the K = 8 globals
 
 `runs/oos-xgq-R-k812-n60` (gitignored; a copy is kept outside the repository).
