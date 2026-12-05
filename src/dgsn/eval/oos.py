@@ -57,7 +57,13 @@ GRID_KEYS = ("Kpsi", "Kq", "m", "J", "xg", "wg", "delta", "delta_p", "pmin", "pm
 PER_OBJECT = {"m_peak", "c_dev", "x_s", "x_p_dev", "x_psi_dev", "d_dev", "delta_t", "x_p",
               "x_psi", "x_s_tot", "colr", "alpha", "x_p_rel", "x_psi_rel", "lp_sn", "ll_sn",
               "chi2_sn", "s_pmin", "s_pmax"}
+PER_OBJECT |= {"z_zp", "z_off"}      # a training object's per-chip terms
 PER_EPOCH = {"resid_z", "s_epoch"}
+
+# rot_xgq's likelihood and prior keys of 2026-12-04/05, with the values that
+# reproduce the runs before them (dgsn.stan.rot_defaults).
+MODEL_KEYS = {"mix_eps": 0.0, "mix_k": 10.0, "xpsi_box": 20.0,
+              "zp_sd": [0.0, 0.0], "off_sd": [0.0, 0.0]}
 SAMPLER = {"lp__", "accept_stat__", "stepsize__", "treedepth__", "n_leapfrog__",
            "divergent__", "energy__", "chain", "draw"}
 # rot_oos's per-copy outputs, written under rot_xgq's names.
@@ -117,24 +123,42 @@ def anchor_block(train_data: dict) -> dict:
                 anc_start=t["start"], anc_stop=t["stop"])
 
 
+def object_groups(ep: dict, train_data: dict) -> tuple[np.ndarray, int]:
+    """This object's per-chip groups (dgsn.stan.chip_groups), or none when the
+    training run had no per-chip terms or the epochs carry no group labels."""
+    if not any(train_data.get("zp_sd", [0, 0])) and not any(train_data.get("off_sd", [0, 0])):
+        return np.zeros(len(ep["dt"]), int), 0
+    if "group" not in ep:
+        raise ValueError("the training run has per-chip terms but the epochs carry no group")
+    from dgsn.stan.chip_groups import chip_groups
+    return chip_groups([ep["group"]], [ep["band"]])
+
+
 def object_data(train_data: dict, ep: dict, glob: dict, u_mu=None, u_L=None) -> dict:
     d = {k: train_data[k] for k in GRID_KEYS if k in train_data}
+    d.update({k: train_data.get(k, v) for k, v in MODEL_KEYS.items()})
+    grp, ng = object_groups(ep, train_data)
+    d.update(N_grp=int(ng), grp=grp.astype(int))
+    D = 6 + 2 * ng
     d.update(anchor_block(train_data))
     d.update(N=len(ep["dt"]), dt=ep["dt"], f=ep["f"], sig_f=ep["sig_f"],
              band=np.asarray(ep["band"], int), z_obj=float(ep["z"]))
     d.update(glob)
-    d.update(u_mu=np.zeros(6) if u_mu is None else u_mu,
-             u_L=np.eye(6) if u_L is None else u_L)
+    d.update(u_mu=np.zeros(D) if u_mu is None else u_mu,
+             u_L=np.eye(D) if u_L is None else u_L)
     return d
 
 
-def _logit_box(th: np.ndarray) -> np.ndarray:
-    q = np.clip((th - LB) / (UB - LB), 1e-6, 1 - 1e-6)
+def _logit_box(th: np.ndarray, xpsi_box: float = 20.0) -> np.ndarray:
+    lb, ub = LB.copy(), UB.copy()
+    lb[4], ub[4] = -xpsi_box, xpsi_box
+    q = np.clip((th - lb) / (ub - lb), 1e-6, 1 - 1e-6)
     return np.log(q / (1 - q))
 
 
 def start_points(train_draws: pd.DataFrame, n_sn: int, m_bright: float, b0: float,
-                 sq_v: float, n: int, seed: int = 0) -> np.ndarray:
+                 sq_v: float, n: int, seed: int = 0, xpsi_box: float = 20.0,
+                 n_grp: int = 0) -> np.ndarray:
     """u-coordinates of candidate starts: the population centre (the centred
     gauge's average object) and the posterior-mean locals of training objects,
     all at Delta t = 0 and m_peak = the brightest good g epoch."""
@@ -145,7 +169,7 @@ def start_points(train_draws: pd.DataFrame, n_sn: int, m_bright: float, b0: floa
     loc = np.vstack([np.zeros(4), tr[pick]])
     mp = m_bright if np.isfinite(m_bright) else float(train_draws["m_peak.1"].mean())
     th = np.column_stack([np.full(len(loc), mp), loc])
-    return np.column_stack([_logit_box(th), np.zeros(len(loc))])
+    return np.column_stack([_logit_box(th, xpsi_box), np.zeros((len(loc), 1 + 2 * n_grp))])
 
 
 @dataclass
@@ -181,7 +205,8 @@ def _optimize(data: dict, u0: np.ndarray, tmp=None) -> dict | None:
     r["lp"] = float(v["lp__"])
     r["d"] = float(v["u[1,6]"])
     r["frac_tapered"] = float(v["frac_tapered"])
-    r["u"] = np.array([float(v[f"u[1,{k}]"]) for k in range(1, 7)])
+    D = 6 + 2 * int(data["N_grp"])
+    r["u"] = np.array([float(v[f"u[1,{k}]"]) for k in range(1, D + 1)])
     r["fit"] = f
     return r
 
@@ -196,7 +221,8 @@ def _rhat(s: np.ndarray) -> float:
 
 def fit_object(name: str, ep: dict, train_data: dict, train_draws: pd.DataFrame,
                rows: np.ndarray, n_starts: int = 12, warmup: int = 200, samples: int = 8,
-               chains: int = 4, seed: int = 0, tmp: Path | None = None) -> ObjectFit:
+               chains: int = 4, seed: int = 0, tmp: Path | None = None,
+               timeout: float | None = None) -> ObjectFit:
     n_sn = int(train_data["N_sn"])
     d_sd = float(train_data["d_sd"])
     vspan = float(np.arcsinh(train_data["pmax"] / train_data["delta_p"])
@@ -207,8 +233,9 @@ def fit_object(name: str, ep: dict, train_data: dict, train_draws: pd.DataFrame,
     # 1. starts, at the first chosen draw
     g1 = globals_block(train_data, train_draws, rows[:1])
     d1 = object_data(train_data, ep, g1)
+    D = 6 + 2 * int(d1["N_grp"])
     starts = start_points(train_draws, n_sn, ep.get("m_bright", np.nan), float(g1["b0_g"][0]),
-                          sq_v, n_starts, seed)
+                          sq_v, n_starts, seed, float(d1["xpsi_box"]), int(d1["N_grp"]))
     opt = [r for r in (_optimize(d1, u0, tmp) for u0 in starts) if r is not None]
     if not opt:
         raise RuntimeError(f"{name}: no optimum from {len(starts)} starts")
@@ -237,9 +264,9 @@ def fit_object(name: str, ep: dict, train_data: dict, train_draws: pd.DataFrame,
     # 2. whitening from the Laplace approximation at the best solution
     lap = model(PROGRAM).laplace_sample(data=d1, mode=sols[0]["fit"], draws=LAPLACE_DRAWS,
                                         jacobian=True, seed=seed, output_dir=_od(tmp))
-    ul = np.asarray(lap.stan_variable("u")).reshape(-1, 6)
+    ul = np.asarray(lap.stan_variable("u")).reshape(-1, D)
     u_mu = ul.mean(axis=0)
-    u_L = np.linalg.cholesky(np.cov(ul.T) + 1e-8 * np.eye(6))
+    u_L = np.linalg.cholesky(np.cov(ul.T) + 1e-8 * np.eye(D))
     Linv = np.linalg.inv(u_L)
 
     # 3. main: all G copies, whitened; chain c starts every copy at solution c mod n
@@ -249,11 +276,11 @@ def fit_object(name: str, ep: dict, train_data: dict, train_draws: pd.DataFrame,
     inits = []
     for c in range(chains):
         w0 = Linv @ (sols[c % len(sols)]["u"] - u_mu)
-        inits.append({"w": (w0[None, :] + 0.1 * rng.standard_normal((gm["G"], 6))).tolist()})
+        inits.append({"w": (w0[None, :] + 0.1 * rng.standard_normal((gm["G"], D))).tolist()})
     fm = model(PROGRAM).sample(data=dm, chains=chains, parallel_chains=chains, inits=inits,
                                iter_warmup=warmup, iter_sampling=samples, metric="diag_e",
                                seed=seed + 2, sig_figs=12, show_progress=False, show_console=False,
-                               output_dir=_od(tmp))
+                               output_dir=_od(tmp), timeout=timeout)
     G = gm["G"]
     out = {}
     for k in OUT_SCALARS:
@@ -261,6 +288,9 @@ def fit_object(name: str, ep: dict, train_data: dict, train_draws: pd.DataFrame,
     for k in OUT_EPOCH:
         x = fm.stan_variable(k)
         out[k] = x.reshape(chains, samples, G, x.shape[-1])
+    if dm["N_grp"]:
+        for k in ("z_zp", "z_off"):
+            out[k] = fm.stan_variable(k).reshape(chains, samples, G, dm["N_grp"])
     mv = fm.method_variables()
     sampler = {k: np.asarray(mv[k]).reshape(chains, samples)
                for k in ("lp__", "stepsize__", "treedepth__", "n_leapfrog__", "divergent__")}
