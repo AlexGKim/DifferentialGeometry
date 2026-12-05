@@ -21,7 +21,8 @@ sys.path.insert(0, str(ROOT / 'src'))
 from dgsn.stan.rot_defaults import with_rot_defaults
 ap = argparse.ArgumentParser()
 ap.add_argument('--data', required=True)
-ap.add_argument('--csv', required=True)
+ap.add_argument('--csv', default=None, help='a CmdStan CSV of a run without the chip terms')
+ap.add_argument('--inits', nargs='*', default=[], help='or constrained points (inits-c.json)')
 ap.add_argument('--draws', type=int, default=4)
 ap.add_argument('--seed', type=int, default=0)
 A = ap.parse_args()
@@ -37,11 +38,14 @@ if sys.platform == "darwin" and Path("/usr/bin/clang++").exists():
     opts["CXX"] = "/usr/bin/clang++"
 sm = CmdStanModel(stan_file=ROOT / 'stan' / 'rot_xgq.stan',
                   stanc_options={"include-paths": [str(ROOT / 'stan')]}, cpp_options=opts)
-df = pd.read_csv(A.csv, comment='#').iloc[-A.draws:]
+if A.csv:
+    pts = [csv_draw(r) for _, r in pd.read_csv(A.csv, comment='#').iloc[-A.draws:].iterrows()]
+else:
+    pts = [{k: np.atleast_1d(np.asarray(v, float)) for k, v in json.load(open(f)).items()} for f in A.inits]
 rng = np.random.default_rng(A.seed); ng = TD['N_grp']
 wl = wg = w0 = 0.0
-for _, r in df.iterrows():
-    p = csv_draw(r)
+for p in pts:
+    p = {k: v for k, v in p.items() if k not in ('z_zp', 'z_off')}
     for b in ['c_dev', 'x_s', 'x_p_dev', 'x_psi_dev', 'd_dev']:
         p[b] = p[b] - p[b].mean()
     x0 = unconstrain(TD, p)                       # z = 0
