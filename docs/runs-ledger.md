@@ -3830,6 +3830,83 @@ reproduce their `ll_sn` to 2e-12, and the JAX log density matches Stan's `log_pr
 against an `lp` of 3.2e5 at all four starts, 8e-15 relative. The port gate in CLAUDE.md is
 now stated relative (1e-12), since `lp` grows with the sample.
 
+### 17. Per-chip calibration terms (`kc12-mix-chip-n60`): the bulk unchanged, objects 13 and 38 still switch
+
+Same-night pairs (under 72 min, same band) across ZTF fields/chips disagree beyond their errors.
+Same-chip pairs are the control. `scripts/multifield_pairs.py` collects the pairs and
+`scripts/multifield_varcomp.py` fits the variance terms, over 12,111 disjoint pairs of the
+552-object analysis sample. Each extra (object, band, field/rcid) group is fitted a scale of 2.61%
+(g) / 1.70% (r) and an offset of 584 / 1412 counts, beside a per-exposure 1.8% / 2.1%. Together
+the two group terms are worth 2 dlnL = 526 (g) and 414 (r). `rot_xgq` now samples them per
+non-reference group (`z_zp`, `z_off`, N(0, 1); Eq. chip); `N_grp = 0` is the old density.
+`jax/check_chip.py` passes on the real sixty: relative lp 5.7e-16, gradient 8.4e-13, and z = 0
+gives the old density exactly.
+
+Run: the sixty from `jax/seeds/kc12-mix-n60.json` (section 16's last states) with z = 0, the
+seed's metric padded with 1, 300 warmup + 730 draws per chain, mixture 1% x 10, box 50.
+There are 73 groups over 35 objects.
+
+| | sec. 16 (no chip terms), 730 draws | with chip terms, 730 draws |
+|---|---|---|
+| divergences | 0 / 2920 | 0 / 2920 |
+| max R-hat (> 1.05, > 1.01) | 1.089 (8, 81) | 1.096 (4, 84) |
+| worst | `x_psi_dev.13`, `.38` | `x_psi_dev.13` 1.096, `.28` 1.089, `.38` 1.075 |
+| min bulk ESS | 36 | 29 (`x_psi_dev.28`) |
+| ESS / 1e6 grad: `lp__`, `mu_delta` | 334, 201 | 408, 230 |
+| object 38: lower-state fraction per chain | 0.15 to 0.27 | 0.36, 0.29, 0.00, 0.00 |
+| object 38: crossings per chain | 29 to 67 | 9, 14, 2, 0 |
+| sigma_b g, r (mag) | 0.029-0.031, 0.039-0.042 (seed's last states) | 0.0258, 0.0393 (median) |
+
+For this run, the lower state is cut at the density minimum of the pooled draws: 2.58 for
+object 38 and 1.05 for object 13. Section 16 gives no cut, so the fractions compare only roughly.
+
+The per-chip terms do not resolve the slow switching.
+- Object 13 sits on one chip, so they cannot act on it.
+- Object 38 now switches less, and two chains never visit its lower state. Its upper mode moved
+  from about 3.3 to 4.7.
+- Its g offset is the sample's most significant group term, z_off = -2.17 +- 0.83, about -1270 counts.
+- Most group terms stay near their prior: the posterior sd has median 0.80 for z_zp and 0.86 for
+  z_off.
+- sigma_b falls by about 0.004 mag in g.
+- The global ESS-per-gradient gains are inside the 2x run-to-run spread, so they are not a
+  measurement.
+
+#### 17b. The same run at 8 chains x 3000 draws: max R-hat 1.050, two genuine two-state objects
+
+c1-c4 continue from 730 draws on their frozen metric. c5-c8 start fresh from the same starts with
+seeds 5-8 and 300 warmup. Every chain has 3000 draws, 0 divergences and 511 leapfrogs per draw.
+
+| 8 chains, first | 730 | 1500 | 3000 |
+|---|---|---|---|
+| max R-hat | 1.132 | 1.059 | 1.050 |
+| count > 1.05, > 1.01 (of 550) | 4, 85 | 1, 11 | 0, 4 |
+| min bulk ESS | 45 | 104 | 216 |
+
+At 3000 draws the worst are `x_psi_dev.38` 1.050, `c_dev.38` 1.038, `x_psi_dev.13` 1.032,
+`d_dev.38` 1.012 and `z_off.48` 1.009. c1-c4 alone reach max 1.029.
+
+ESS per 1e6 gradients at 3000 draws (12.3e6 gradients):
+
+| `lp__` | `b_0` | `c_bar` | `mu_delta` | `sigma_b` g, r | `w_coef` min |
+|---|---|---|---|---|---|
+| 364 | 319 | 393 | 168 | 1250, 1640 | 101 |
+
+Each lower state is cut at the density minimum of the pooled draws.
+- **Object 28 is unimodal.** The density at the putative cut is 0.99 of the lower peak, and each
+  chain crosses it 1000+ times. Its R-hat is 1.007 with ESS 911, so its 730-draw showing was only
+  short-chain ESS.
+- **Objects 13 and 38 are genuinely two-state.** At the cut the density falls to 0.11 of the
+  lower peak, and every chain visits both states.
+  - Object 13: modes -3.6 and +2.8. The lower fraction is 0.29 pooled, 0.13 to 0.43 per chain,
+    with 12 to 81 crossings.
+  - Object 38: modes +0.25 and +4.6. The lower fraction is 0.16 pooled, 0.04 to 0.31 per chain,
+    with 6 to 45 crossings.
+- **sigma_b** is g 0.0257 [0.0247, 0.0269] and r 0.0393 [0.0381, 0.0405] mag.
+
+With the per-chip terms, length alone brings the sixty under 1.05 everywhere. 1.01 is not reached,
+and what remains is the slow switching of objects 13 and 38. Output:
+`/tmp/dg-chip/runs/kc12-mix-chip-n60` on the Mac, report `scratch/chip_report_8x3000.txt`.
+
 ## 2026-12-04 — the validation sample out of sample, at the K = 8 globals
 
 `runs/oos-xgq-R-k812-n60` (gitignored; a copy is kept outside the repository).

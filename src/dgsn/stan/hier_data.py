@@ -39,7 +39,8 @@ def build(names, k_psi: int, k_q: int, grainsize: int = 1, m_per_side: int = D.M
           sample=None, R=None, mode: bool = True, trav: bool = True,
           prior_shape: int = 0, sigma_q=None, sigma_psi=None, alpha_q=None,
           alpha_psi=None, nu_coef: float = 1.0, free_mean: bool = True,
-          k_a=None, k_c=None, d_sd: float = 3.0, rot: bool = False) -> dict:
+          k_a=None, k_c=None, d_sd: float = 3.0, rot: bool = False,
+          chip: bool = False) -> dict:
     """The data block of ``hier.stan`` for the objects ``names``.
 
     ``mode=False`` is for ``hier_nomode.stan``, where Eq. (curvlin) carries no
@@ -47,13 +48,14 @@ def build(names, k_psi: int, k_q: int, grainsize: int = 1, m_per_side: int = D.M
     and ``R`` with it."""
     sample = analysis_sample() if sample is None else sample
     dt, f, sig_f, band, z, m_bright, start, stop = [], [], [], [], [], [], [], []
+    groups = []
     pos = 1
     for name in names:
         row = sample.loc[name]
         ep = likelihood_epochs(name, row.t0, row.redshift)
         n = len(ep["dt"])
         dt.append(ep["dt"]); f.append(ep["f"]); sig_f.append(ep["sig_f"]); band.append(ep["band"])
-        z.append(ep["z"]); m_bright.append(ep["m_bright"])
+        z.append(ep["z"]); m_bright.append(ep["m_bright"]); groups.append(ep["group"])
         start.append(pos); stop.append(pos + n - 1); pos += n
     data = D.grid_data(k_psi=k_psi, k_q=k_q, m_per_side=m_per_side)
     data.update(
@@ -87,6 +89,12 @@ def build(names, k_psi: int, k_q: int, grainsize: int = 1, m_per_side: int = D.M
     # built without naming them reproduces every run on record.
     ka, kc = _mode_orders(k_psi, k_q, k_a, k_c)
     data.update(Ka=int(ka), Kc=int(kc), d_sd=float(d_sd))
+    # rot_xgq's per-chip calibration (dgsn.stan.chip_groups).  Off by default,
+    # which is the density of every run before 2026-12-05; other programs
+    # ignore the keys.
+    if chip:
+        from dgsn.stan.chip_groups import chip_data
+        data.update(chip_data(groups, band))
     return data
 
 

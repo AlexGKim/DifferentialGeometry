@@ -986,9 +986,12 @@ functions {
     return -0.5 * total;
   }
 
-  // partial_sum_floor_rot_fast with the mixture likelihood (neg2_loglike_mix).
+  // partial_sum_floor_rot_fast with the mixture likelihood (neg2_loglike_mix),
+  // and the per-chip calibration of rot_xgq: the model flux is taken to
+  // g_scale .* f_hat + g_add, per epoch (1 and 0 reproduce the old slice).
   real partial_sum_floor_rot_mix(array[] int sn, int first, int last,
                    vector dt, vector f, vector sig_f, vector sfrac,
+                   vector g_scale, vector g_add,
                    array[] int band,
                    array[] int start, array[] int stop, vector z,
                    vector m_peak, vector colr, vector x_s, vector x_p, vector x_psi,
@@ -1012,7 +1015,8 @@ functions {
           Kq, vlo, vhi, delta_p, Kpsi, ulo, uhi, delta, m, J,
           edges_v, Xv_nodes, jacw_v, edges_u, Xu_nodes, jacw_u, xg, wg, P0, T,
           anchor);
-      total += neg2_loglike_mix(f[lo:hi], sig_f[lo:hi], exp(lf[:, 1]),
+      total += neg2_loglike_mix(f[lo:hi], sig_f[lo:hi],
+                                g_scale[lo:hi] .* exp(lf[:, 1]) + g_add[lo:hi],
                                 exp(lf[:, 2]), sfrac[lo:hi], mix_eps, mix_k);
     }
     return -0.5 * total;
