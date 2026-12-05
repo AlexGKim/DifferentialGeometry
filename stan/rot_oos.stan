@@ -21,6 +21,14 @@
 // the centred gauge bind the training objects only: they fix what Psi_0 and q_0
 // mean, and a new object is measured in those coordinates.
 //
+// 2026-12-05: rot_xgq's outlier mixture (mix_eps, mix_k), its x_psi box and
+// its per-chip calibration.  This object's non-reference groups (field/rcid
+// within a band; grp 0 is the reference) each get a flux scale
+// 1 + zp_sd[b] z_zp and offset off_sd[b] z_off, z ~ N(0, 1), with the widths
+// rot_xgq was given: they are locals of this object, sampled per copy.  The
+// coordinate vector grows to D = 6 + 2 N_grp, (z_zp, z_off) carried as is.
+// mix_eps = 0, xpsi_box = 20, N_grp = 0 is the program before that date.
+//
 // The traversal anchor P0v + Qbar is the training run's: Qbar averages over the
 // training epochs, so those epochs are passed (anc_*) and the anchor is rebuilt
 // exactly as rot_xgq.stan's transformed data builds it.  Using this object's
@@ -52,6 +60,13 @@ data {
   array[N] int<lower=1, upper=2> band;
   real<lower=0> z_obj;
   real<lower=0> d_sd;
+  real<lower=0, upper=1> mix_eps;
+  real<lower=1> mix_k;
+  real<lower=0> xpsi_box;
+  int<lower=0> N_grp;
+  array[N] int<lower=0, upper=N_grp> grp;
+  vector<lower=0>[2] zp_sd;
+  vector<lower=0>[2] off_sd;
   // the globals, one row per training draw
   int<lower=1> G;
   array[G] vector[Kq - 1] a_g;
@@ -66,8 +81,8 @@ data {
   array[G] int<lower=0, upper=1> flip_q_g;
   array[G] int<lower=0, upper=1> flip_psi_g;
   // the pilot's whitening
-  vector[6] u_mu;
-  cholesky_factor_cov[6] u_L;
+  vector[6 + 2 * N_grp] u_mu;
+  cholesky_factor_cov[6 + 2 * N_grp] u_L;
 }
 transformed data {
 #include dgsn_grid_tdata.stan
@@ -75,8 +90,18 @@ transformed data {
   row_vector[Kq - 1] anchor_v;
   real MAG2FRAC = 0.4 * log(10);
   real sq_v = sqrt(vhi - vlo);
-  vector[5] lb = [5, -5, -20, -20, -20]';
-  vector[5] ub = [30, 5, 20, 20, 20]';
+  vector[5] lb = [5, -5, -20, -20, -xpsi_box]';
+  vector[5] ub = [30, 5, 20, 20, xpsi_box]';
+  int D = 6 + 2 * N_grp;
+  vector[N] gon = rep_vector(0, N);
+  vector[N] zpw = rep_vector(0, N);
+  vector[N] offw = rep_vector(0, N);
+  for (i in 1:N)
+    if (grp[i] > 0) {
+      gon[i] = 1;
+      zpw[i] = zp_sd[band[i]];
+      offw[i] = off_sd[band[i]];
+    }
   for (n in 1:anc_N_sn)
     for (i in anc_start[n]:anc_stop[n]) {
       real wph = (anc_dt[i] / (1 + anc_z[n]) - pmin) / (pmax - pmin);
@@ -87,10 +112,14 @@ transformed data {
                     : rep_row_vector(0, Kq - 1));
 }
 parameters {
-  array[G] vector[6] w;
+  array[G] vector[6 + 2 * N_grp] w;
 }
 transformed parameters {
-  array[G] vector[6] u;
+  array[G] vector[6 + 2 * N_grp] u;
+  array[G] vector[N_grp] z_zp;
+  array[G] vector[N_grp] z_off;
+  array[G] vector[N] g_scale;
+  array[G] vector[N] g_add;
   vector[G] m_peak;
   vector[G] colr;
   vector[G] x_s_tot;
@@ -109,6 +138,15 @@ transformed parameters {
     x_psi[g] = th[5];
     delta_t[g] = mu_delta_g[g] + u[g][6];
     alpha[g] = d0_g[g] + x_psi[g] * c0_g[g];
+    z_zp[g] = u[g][7:(6 + N_grp)];
+    z_off[g] = u[g][(7 + N_grp):D];
+    g_scale[g] = rep_vector(1, N);
+    g_add[g] = rep_vector(0, N);
+    for (i in 1:N)
+      if (grp[i] > 0) {
+        g_scale[g][i] += zpw[i] * z_zp[g][grp[i]];
+        g_add[g][i] = offw[i] * z_off[g][grp[i]];
+      }
   }
 }
 model {
@@ -118,6 +156,8 @@ model {
     // flat on each box: the Jacobian of the logit map
     target += sum(log_inv_logit(h) + log1m_inv_logit(h));
     u[g][6] ~ normal(0, d_sd);
+    z_zp[g] ~ std_normal();
+    z_off[g] ~ std_normal();
     // the vectorised forward map: same arithmetic as log_flux_rot, which
     // generated quantities keep (dgsn_functions.stan)
     lf = log_flux_rot_fast(dt, band, z_obj, m_peak[g], colr[g], x_s_tot[g], x_p[g], x_psi[g],
@@ -126,8 +166,9 @@ model {
                       Kq, vlo, vhi, delta_p, Kpsi, ulo, uhi, delta, m, J,
                       edges_v, Xv_nodes, jacw_v, edges_u, Xu_nodes, jacw_u, xg, wg, P0, T,
                       anchor_v);
-    target += -0.5 * neg2_loglike_floor(f, sig_f, exp(lf[:, 1]), exp(lf[:, 2]),
-                                        MAG2FRAC * sigma_b_g[g][band]);
+    target += -0.5 * neg2_loglike_mix(f, sig_f, g_scale[g] .* exp(lf[:, 1]) + g_add[g],
+                                      exp(lf[:, 2]), MAG2FRAC * sigma_b_g[g][band],
+                                      mix_eps, mix_k);
   }
 }
 generated quantities {
@@ -154,12 +195,13 @@ generated quantities {
                                    xg, wg, P0, T, anchor_v);
     vector[N] sfr = MAG2FRAC * sigma_b_g[g][band];
     vector[N] V = square(sig_f) + square(sfr .* f);
+    vector[N] fh = g_scale[g] .* exp(lf[:, 1]) + g_add[g];
     x_p_rel[g] = flip_q_g[g] ? -x_p[g] : x_p[g];
     x_psi_rel[g] = flip_psi_g[g] ? -x_psi[g] : x_psi[g];
-    lp_sn[g] = -0.5 * neg2_loglike(f, sig_f, exp(lf[:, 1]), exp(lf[:, 2]));
-    ll_sn[g] = -0.5 * neg2_loglike_floor(f, sig_f, exp(lf[:, 1]), exp(lf[:, 2]), sfr);
-    chi2_sn[g] = sum(exp(lf[:, 2]) .* square(f - exp(lf[:, 1])) ./ V);
-    resid_z[g] = (f - exp(lf[:, 1])) ./ sqrt(V);
+    lp_sn[g] = -0.5 * neg2_loglike(f, sig_f, fh, exp(lf[:, 2]));
+    ll_sn[g] = -0.5 * neg2_loglike_mix(f, sig_f, fh, exp(lf[:, 2]), sfr, mix_eps, mix_k);
+    chi2_sn[g] = sum(exp(lf[:, 2]) .* square(f - fh) ./ V);
+    resid_z[g] = (f - fh) ./ sqrt(V);
     s_epoch[g] = lf[:, 3];
     for (i in 1:N) {
       frac_tapered += (lf[i, 2] < log(0.99));

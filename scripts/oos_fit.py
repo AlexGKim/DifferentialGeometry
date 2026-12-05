@@ -86,6 +86,10 @@ def main():
     ap.add_argument("--starts", type=int, default=12)
     ap.add_argument("--first", type=int, default=None, help="only the first n objects")
     ap.add_argument("--seed", type=int, default=20261203)
+    ap.add_argument("--timeout", type=float, default=None,
+                    help="seconds allowed for one object's main run; an object over it is listed in "
+                         "objects/timed_out.txt and left out")
+    ap.add_argument("--skip", nargs="*", default=[], help="names to leave for later (no fit, no assembly)")
     args = ap.parse_args()
 
     train = R.load(args.train_run)
@@ -117,6 +121,7 @@ def main():
         pos += len(e["dt"])
     data = {k: td[k] for k in oos.GRID_KEYS if k in td}
     data.update(oos.anchor_block(td))
+    data.update({k: td.get(k, v) for k, v in oos.MODEL_KEYS.items()})
     data.update(N_sn=len(eps), N=pos - 1, start=start, stop=stop,
                 dt=np.concatenate([e["dt"] for e in eps]), f=np.concatenate([e["f"] for e in eps]),
                 sig_f=np.concatenate([e["sig_f"] for e in eps]),
@@ -135,24 +140,57 @@ def main():
     t_all = time.time()
     for i, (name, ep) in enumerate(zip(names, eps), start=1):
         path = out / "objects" / f"{i:03d}_{name}.npz"
-        if path.exists():
+        timed = (out / "objects" / "timed_out.txt")
+        if path.exists() or name in args.skip or (
+                timed.exists() and name in timed.read_text().split()):
             continue
         t0 = time.time()
-        fit = oos.fit_object(name, ep, td, train.draws, rows, n_starts=args.starts,
-                             warmup=args.warmup, samples=args.samples, seed=args.seed + i,
-                             tmp=out / "tmp")
+        try:
+            fit = oos.fit_object(name, ep, td, train.draws, rows, n_starts=args.starts,
+                                 warmup=args.warmup, samples=args.samples, seed=args.seed + i,
+                                 tmp=out / "tmp", timeout=args.timeout)
+        except TimeoutError:
+            with open(out / "objects" / "timed_out.txt", "a") as fh:
+                fh.write(f"{i} {name} {time.time() - t0:.0f}\n")
+            shutil.rmtree(out / "tmp", ignore_errors=True)
+            print(f"[{i}/{len(names)}] {name}: main run over {args.timeout:.0f} s, left out", flush=True)
+            continue
         oos.save_object(fit, path)
         shutil.rmtree(out / "tmp", ignore_errors=True)
         print(f"[{i}/{len(names)}] {name}: {time.time() - t0:.0f} s, worst-copy R-hat "
               f"{fit.main_rhat:.3f}" + ("; " + "; ".join(fit.flags) if fit.flags else ""),
               flush=True)
 
+    # Objects left out (--skip, --timeout) are dropped from the assembled run:
+    # its data.json and names.json are rewritten to the fitted objects, which
+    # are renumbered in order, and oos_meta.json lists the rest.
+    fitted = [i for i, name in enumerate(names, start=1)
+              if (out / "objects" / f"{i:03d}_{name}.npz").exists()]
+    if len(fitted) < len(names):
+        left = [names[i - 1] for i in range(1, len(names) + 1) if i not in fitted]
+        print(f"assembling {len(fitted)} of {len(names)} objects; left out: {' '.join(left)}")
+        meta["left_out"] = left
+        (out / "oos_meta.json").write_text(json.dumps(meta, indent=1))
+        start, stop, pos = [], [], 1
+        for i in fitted:
+            n = len(eps[i - 1]["dt"])
+            start.append(pos); stop.append(pos + n - 1); pos += n
+        sub = [eps[i - 1] for i in fitted]
+        data.update(N_sn=len(sub), N=pos - 1, start=start, stop=stop,
+                    dt=np.concatenate([e["dt"] for e in sub]), f=np.concatenate([e["f"] for e in sub]),
+                    sig_f=np.concatenate([e["sig_f"] for e in sub]),
+                    band=np.concatenate([e["band"] for e in sub]).astype(int),
+                    z=[float(e["z"]) for e in sub],
+                    m_bright=[float(e.get("m_bright", np.nan)) for e in sub])
+        (out / "data.json").write_text(json.dumps(_jsonable(data)))
+        (out / "names.json").write_text(json.dumps([names[i - 1] for i in fitted]))
     objs, summ = [], []
-    for i, name in enumerate(names, start=1):
+    for k, i in enumerate(fitted, start=1):
+        name = names[i - 1]
         o, smp, m = oos.load_object(out / "objects" / f"{i:03d}_{name}.npz")
         objs.append((name, o))
         opt = pd.DataFrame(m["optima"])
-        summ.append(dict(obj=i, name=name, n_epochs=len(eps[i - 1]["dt"]),
+        summ.append(dict(obj=k, fit_index=i, name=name, n_epochs=len(eps[i - 1]["dt"]),
                          main_rhat=m["main_rhat"],
                          main_div=int(smp["divergent__"].sum()),
                          mean_leapfrog=float(smp["n_leapfrog__"].mean()),
