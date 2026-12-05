@@ -195,10 +195,10 @@ data {
   // fields is measured against a different reference image on each
   // (field, rcid), and same-night pairs across two of them disagree beyond
   // their errors by a flux scale and an offset that are coherent over the
-  // whole light curve: fitted to 12,053 disjoint pairs, sigma 2.75% and 601
-  // counts in g, 1.91% and 1450 counts in r, worth 2 dlnL of 590 and 480
-  // over a per-exposure term alone (scripts/multifield_pairs.py; same-chip
-  // pairs are the control).  Little of it is shared by a quadrant across
+  // whole light curve: fitted to 12,111 disjoint pairs, sigma 2.61% and 584
+  // counts in g, 1.70% and 1412 counts in r, the pair of terms worth 2 dlnL
+  // of 526 and 414 over a per-exposure term alone (scripts/multifield_pairs.py
+  // and multifield_varcomp.py; same-chip pairs are the control).  Little of it is shared by a quadrant across
   // objects, so it belongs to the object on that chip.
   //
   // One group is one (object, band, field/rcid).  The group with the most

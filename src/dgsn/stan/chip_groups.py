@@ -7,7 +7,7 @@ group gets an index 1..N_grp and, in the Stan program, a flux scale
 ``1 + zp_sd[b] z_zp`` and an offset ``off_sd[b] z_off``.
 
 The widths are measured, not fitted: a Gaussian variance-components fit to
-12,053 disjoint same-night pairs (under 72 min apart, so the model curve
+12,111 disjoint same-night pairs (under 72 min apart, so the model curve
 cancels) of the 552-object analysis sample, with a per-exposure fractional
 term, a per-group scale and a per-group offset fitted jointly per band.
 ``scripts/multifield_pairs.py`` writes the pairs.
@@ -18,8 +18,10 @@ from __future__ import annotations
 import numpy as np
 
 # (g, r).  Fractional scale per group, and offset per group in flux units at ZP = 30.
-ZP_SD = (0.0275, 0.0191)
-OFF_SD = (601.0, 1450.0)
+# scripts/multifield_varcomp.py on the 552-object pairs, "all" row (2026-12-05).  r's scale trades
+# against r's offset (worth 49 in 2 dlnL given the offset) and moves by ~10% with the pairing rule.
+ZP_SD = (0.0261, 0.0170)
+OFF_SD = (584.0, 1412.0)
 
 
 def chip_groups(groups, bands) -> tuple[np.ndarray, int]:

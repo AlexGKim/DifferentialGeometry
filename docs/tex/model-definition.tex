@@ -630,19 +630,21 @@ with the most epochs in each (object, band). For $k(i) \neq 0$, $\hat f_{i}$ in
   \label{eq:chip}
 \end{equation}
 and the reference group is left as it is, its zero point being $\peakmag$ and $\colr$
-themselves. The widths are measured, not fitted: $(s_{g}, s_{r}) = (0.0275, 0.0191)$ and
-$(o_{g}, o_{r}) = (601, 1450)$ in flux units at $\zp$. They come from a Gaussian
-variance-components fit to $12{,}053$ disjoint pairs of same-band epochs under $72$~min apart,
-where $\hat f$ cancels, over the analysis sample (\texttt{scripts/multifield\_pairs.py}).
+themselves. The widths are measured, not fitted: $(s_{g}, s_{r}) = (0.0261, 0.0170)$ and
+$(o_{g}, o_{r}) = (584, 1412)$ in flux units at $\zp$. They come from a Gaussian
+variance-components fit to $12{,}111$ disjoint pairs of same-band epochs under $72$~min apart,
+where $\hat f$ cancels, over the analysis sample (\texttt{scripts/multifield\_pairs.py},
+\texttt{multifield\_varcomp.py}).
 The fit is a per-exposure fractional term, a per-group scale and a per-group offset, taken
-jointly per band; the per-group scale is worth $2\Delta\ln\mathcal{L} = 590$ in $g$ and $480$
-in $r$ over the per-exposure term alone. A scale shared by one \texttt{rcid} across objects
+jointly per band; the two group terms together are worth $2\Delta\ln\mathcal{L} = 526$ in $g$ and $414$ in $r$
+over the per-exposure term alone. In $r$ the scale trades against the offset, and $s_{r}$
+moves by about $10\%$ with the rule that thins the pairs to disjoint ones. A scale shared by one \texttt{rcid} across objects
 removes little of it, so the term belongs to the object on that chip. $\zeta$ and $\eta$ are
 sampled rather than marginalised, because the outlier mixture does not factor under a
 correlated covariance.
 
 The same pairs qualify the calibration claim above. It holds at the faint end, but bright
-pairs on one chip scatter by $1.75\%$ in $g$ and $1.95\%$ in $r$ per exposure beyond
+pairs on one chip scatter by $1.8\%$ in $g$ and $2.1\%$ in $r$ per exposure beyond
 $\sigma_{f}$. $\sigma_{b}$ therefore carries that much measurement error as well as model
 error, which sets a floor under it whatever the orders.
 
