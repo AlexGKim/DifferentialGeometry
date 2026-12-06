@@ -41,6 +41,12 @@ def main():
     ap.add_argument("--table", required=True)
     ap.add_argument("--cref", nargs="+", type=float, default=[0.2, 0.4, 0.6, 0.8])
     ap.add_argument("--branch", nargs=2, type=float, default=[0.0, 30.0])
+    ap.add_argument("--mode", choices=["crossing", "line"], default="line",
+                    help="line (CMAGIC as published): least-squares line g = B + beta (c0 - cref) "
+                         "fitted to the model curve over --window rest-frame days, evaluated at cref "
+                         "(extrapolated if the object never reaches it); crossing: the curve's own "
+                         "first crossing of cref on --branch")
+    ap.add_argument("--window", nargs=2, type=float, default=[8.0, 26.0])
     ap.add_argument("--R-g", type=float, default=3.16, help="A_g / E(B-V)_SFD")
     ap.add_argument("--R-gr", type=float, default=1.03, help="(A_g - A_r) / E(B-V)_SFD")
     ap.add_argument("--vpec", type=float, default=250.0)
@@ -71,8 +77,9 @@ def main():
     ebv = np.array([tab.loc[names[i - 1], "mwebv"] for i in keep])
     mu = FlatLambdaCDM(H0=70, Om0=args.omega_m).distmod(zz).value
     Rg, Rgr = args.R_g, args.R_gr
-    P = np.arange(args.branch[0] - 2, args.branch[1] + 2.01, 0.25)
-    br = (P >= args.branch[0]) & (P <= args.branch[1])
+    lo, hi = args.branch if args.mode == "crossing" else args.window
+    P = np.arange(lo - 2, hi + 2.01, 0.25)
+    br = (P >= lo) & (P <= hi)
 
     n, r = len(keep), len(rows)
     Mc = {c: np.full((n, r), np.nan) for c in args.cref}
@@ -84,6 +91,18 @@ def main():
         g = o["mag_g"][:, br]
         c0 = g - o["mag_r"][:, br] - Rgr * ebv[a]
         pb = P[br]
+        if args.mode == "line":
+            cc = c0 - c0.mean(1, keepdims=True)
+            beta = (cc * (g - g.mean(1, keepdims=True))).sum(1) / (cc ** 2).sum(1)
+            for c in args.cref:
+                B = g.mean(1) + beta * (c - c0.mean(1))
+                Mc[c][a] = B - mu[a] - Rg * ebv[a]
+                Sl[c][a] = beta
+                Ph[c][a] = np.array([np.interp(c, ck, pb) if ck[0] <= c <= ck[-1] else np.nan
+                                     for ck in np.sort(c0, 1)])
+            if a % 20 == 0:
+                print(a, flush=True)
+            continue
         for c in args.cref:
             for k in range(r):
                 s = np.flatnonzero((c0[k, :-1] - c) * (c0[k, 1:] - c) <= 0)
@@ -107,7 +126,8 @@ def main():
         ok = np.all(np.isfinite(Mc[c]), 1)
         M = Mc[c][ok]
         sets = {"none": [], "cmagic slope": [Sl[c][ok]], "x_s, x_p": [xs[ok], xp[ok]],
-                "colour at peak": [col[ok]], "colour at peak, x_s, x_p": [col[ok], xs[ok], xp[ok]]}
+                "colour at peak": [col[ok]], "colour at peak, x_s, x_p": [col[ok], xs[ok], xp[ok]],
+                "colour at peak, slope, x_s, x_p": [col[ok], Sl[c][ok], xs[ok], xp[ok]]}
         for label, X in sets.items():
             sig = []
             for j in range(nc):
@@ -128,7 +148,7 @@ def main():
                 sig.append(ml_sigma(Y, spv2_all[ok], ex))
             sg = np.array([q[1] for q in sig]); es = np.array([q[2] for q in sig])
             be = np.array([q[3] for q in sig]) if X else np.zeros((len(sig), 0))
-            res.append(dict(cref=c, standardised=label, n_obj=int(ok.sum()),
+            res.append(dict(mode=args.mode, cref=c, standardised=label, n_obj=int(ok.sum()),
                             median_phase=float(np.nanmedian(Ph[c][ok])),
                             median_slope=float(np.nanmedian(Sl[c][ok])),
                             sigma_int=np.median(sg), sigma_err_stat=np.median(es),
