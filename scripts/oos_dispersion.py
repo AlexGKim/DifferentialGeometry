@@ -161,6 +161,11 @@ def main():
     ap.add_argument("--sigma-E-frac", type=float, default=0.0,
                     help="fractional SFD error on E(B-V), carried as a variance correlated "
                          "between M_g and colr (the DR2 table's mwebv_err is zero)")
+    ap.add_argument("--no-chip-ref", action="store_true",
+                    help="leave out the reference chip's zero-point error (see below)")
+    ap.add_argument("--tag", default="", help="write to <run>/dispersion-<tag>")
+    ap.add_argument("--zp-sd", nargs=2, type=float, default=None,
+                    help="reference-chip fractional zero-point sd (g, r); default the run's zp_sd")
     ap.add_argument("--vpec", nargs="*", type=float, default=[150.0, 250.0, 300.0])
     ap.add_argument("--per-copy", type=int, default=10, help="local draws per copy used")
     ap.add_argument("--omega-m", type=float, default=0.3)
@@ -171,7 +176,7 @@ def main():
     run = R.load(args.run)
     names = run.names
     tab = pd.read_csv(args.table, comment="#").set_index("ztfname")
-    out = Path(args.run) / "dispersion"
+    out = Path(args.run) / (f"dispersion-{args.tag}" if args.tag else "dispersion")
     out.mkdir(exist_ok=True)
 
     if args.no_mw:
@@ -228,6 +233,9 @@ def main():
                                                   for j in range(nc)], 0),
                             sd_total=np.nanstd(M, 1)))
     per.to_csv(out / "per_object.csv", index=False)
+    zp_sd = np.asarray(args.zp_sd if args.zp_sd else run.data.get("zp_sd", [0.0, 0.0]), float)
+    s_ref = np.zeros(2) if args.no_chip_ref else 2.5 / np.log(10) * zp_sd
+    mw_note += f"; reference-chip zero point {s_ref[0]:.4f} g, {s_ref[1]:.4f} r mag"
     res = []
     xp = np.array([run.draws[f"x_p_rel.{i}"].to_numpy()[rows] for i in keep])
     xpsi = np.array([run.draws[f"x_psi_rel.{i}"].to_numpy()[rows] for i in keep])
@@ -248,6 +256,16 @@ def main():
                     gE[:, 1] = Rg - Rr
                 sE = args.sigma_E_frac * ebv
                 extra = (sE ** 2)[:, None, None] * gE[:, :, None] * gE[:, None, :]
+                # The reference chip of each band carries no per-chip term in
+                # the fit (its zero point is m_peak and colr), so its zero-point
+                # error, zp_sd per band, is not in the posterior and enters
+                # here: g moves M_g and colr0 together, r moves colr0 alone.
+                vg = np.zeros(Y.shape[2]); vr = np.zeros(Y.shape[2])
+                vg[0] = s_ref[0]
+                if X and X[0] is col0:
+                    vg[1] = s_ref[0]
+                    vr[1] = -s_ref[1]
+                extra = extra + (np.outer(vg, vg) + np.outer(vr, vr))[None]
                 sig.append(ml_sigma(Y, spv2, extra))
             M0 = np.array([q[0] for q in sig])
             sg = np.array([q[1] for q in sig])
