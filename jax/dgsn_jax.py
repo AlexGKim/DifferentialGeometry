@@ -229,20 +229,24 @@ def make_logp(TD, flat=True, chart=None):
     return logp, constrain, dim
 
 
-def flat_loglike(TD, m_peak, colr, x_s, x_p, x_psi, delta_t, alpha, a, b, c, d, sigma_b, z_zp=None, z_off=None):
+def flat_loglike(TD, m_peak, colr, x_s, x_p, x_psi, delta_t, alpha, a, b, c, d, sigma_b, z_zp=None, z_off=None,
+                 per_object=False):
     """Same likelihood as one_sn summed over objects, on the flat epoch list:
-    per-object tables are built by a vmap over objects, then gathered."""
+    per-object tables are built by a vmap over objects, then gathered.
+    c may be (N_sn, Kpsi-1), one turning departure per object, used
+    as is when x_psi = 1.  per_object=True returns the
+    vector of per-object log-likelihoods (mixture likelihood only)."""
     m, J = TD['m'], TD['J']; xg, wg = TD['xg'], TD['wg']
     pmin, pmax = TD['pmin'], TD['pmax']
-    def per_sn(xs, xp, xpsi):
+    def per_sn(xs, xp, xpsi, cn):
         qc = b + xp * a
         C = prefix(jnp.exp(TD['Xv'] @ qc) * TD['jacw_v'], m, J)
-        pc = d + xpsi * c
+        pc = d + xpsi * cn
         psi = -jnp.pi / 2 + TD['Xu'] @ pc
         Cx = prefix(jnp.cos(psi) * TD['jacw_u'], m, J); Cy = prefix(jnp.sin(psi) * TD['jacw_u'], m, J)
         Tpc = TD['T'] @ pc
         return qc, xs - TD['anchor'] @ qc, C, Cx, Cy, Tpc, -jnp.pi / 2 - TD['P0'] @ Tpc
-    qc, xsa, C, Cx, Cy, Tpc, off = jax.vmap(per_sn)(x_s, x_p, x_psi)
+    qc, xsa, C, Cx, Cy, Tpc, off = jax.vmap(per_sn, in_axes=(0, 0, 0, 0 if jnp.ndim(c) == 2 else None))(x_s, x_p, x_psi, c)
     i = TD['sn_id']
     w = ((TD['fdt'] - delta_t[i]) / (1 + TD['z'][i]) - pmin) / (pmax - pmin)
     p_hat = pmin + (pmax - pmin) * clamp01(w, TD['eps'])
@@ -274,6 +278,8 @@ def flat_loglike(TD, m_peak, colr, x_s, x_p, x_psi, delta_t, alpha, a, b, c, d, 
     if TD.get('mix_eps', 0.0) > 0:  # Gaussian core + broad outlier component (weight eps, width k sigma)
         e, k = TD['mix_eps'], TD['mix_k']
         ll = jnp.logaddexp(jnp.log1p(-e) - 0.5 * r2, jnp.log(e) - jnp.log(k) - 0.5 * r2 / k ** 2) - 0.5 * jnp.log(V)
+        if per_object:
+            return jax.ops.segment_sum(jnp.exp(lw) * ll, TD['sn_id'], num_segments=TD['N_sn'])
         return jnp.sum(jnp.exp(lw) * ll)
     if TD.get('nu', 0.0) > 0:      # Student-t measurement error, scale sqrt(V); nu = 1 is Cauchy
         nu = TD['nu']

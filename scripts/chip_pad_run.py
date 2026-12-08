@@ -22,7 +22,7 @@ from pathlib import Path
 def main() -> None:
     run = Path(sys.argv[1])
     data = run / "data.json"
-    if "N_grp" in json.loads(data.read_text()):
+    if int(json.loads(data.read_text()).get("N_grp", 0)) > 0:   # xgq_scale writes the default N_grp = 0
         sys.exit(f"{data} already has chip groups")
     subprocess.run([sys.executable, str(Path(__file__).with_name("add_chip_terms.py")),
                     "--data", str(data), "--names", str(run / "names.json"), "--out", str(data)],
