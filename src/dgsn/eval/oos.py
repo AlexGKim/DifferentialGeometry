@@ -114,7 +114,7 @@ def globals_block(train_data: dict, draws: pd.DataFrame, rows) -> dict:
                 **xpsi_prior(draws, rows))
 
 
-XPSI_SCALE = ("s_xpsi", "sigma_xpsi", "sigma_x_psi", "tau_xpsi", "s_psi")
+XPSI_SCALE = ("s_psi.1", "s_psi", "s_xpsi", "sigma_xpsi", "sigma_x_psi", "tau_xpsi")
 
 
 def xpsi_prior(draws: pd.DataFrame, rows) -> dict:
