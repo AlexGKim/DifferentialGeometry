@@ -28,6 +28,8 @@
 // rot_xgq was given: they are locals of this object, sampled per copy.  The
 // coordinate vector grows to D = 6 + 2 N_grp, (z_zp, z_off) carried as is.
 // mix_eps = 0, xpsi_box = 20, N_grp = 0 is the program before that date.
+// 2026-12-08: optional x_psi ~ N(0, s_xpsi^2) at each copy's s_xpsi (rot_xgq1n);
+// xpsi_normal = 0 is the program before that date.
 //
 // The traversal anchor P0v + Qbar is the training run's: Qbar averages over the
 // training epochs, so those epochs are passed (anc_*) and the anchor is rebuilt
@@ -80,6 +82,10 @@ data {
   array[G] vector<lower=0>[2] sigma_b_g;
   array[G] int<lower=0, upper=1> flip_q_g;
   array[G] int<lower=0, upper=1> flip_psi_g;
+  // the x_psi population prior x_psi ~ N(0, s_xpsi^2) of rot_xgq1n, one scale
+  // per copy; xpsi_normal = 0 leaves x_psi flat on its box as before
+  int<lower=0, upper=1> xpsi_normal;
+  vector<lower=0>[G] s_xpsi_g;
   // the pilot's whitening
   vector[6 + 2 * N_grp] u_mu;
   cholesky_factor_cov[6 + 2 * N_grp] u_L;
@@ -156,6 +162,7 @@ model {
     // flat on each box: the Jacobian of the logit map
     target += sum(log_inv_logit(h) + log1m_inv_logit(h));
     u[g][6] ~ normal(0, d_sd);
+    if (xpsi_normal) x_psi[g] ~ normal(0, s_xpsi_g[g]);
     z_zp[g] ~ std_normal();
     z_off[g] ~ std_normal();
     // the vectorised forward map: same arithmetic as log_flux_rot, which

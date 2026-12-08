@@ -110,7 +110,19 @@ def globals_block(train_data: dict, draws: pd.DataFrame, rows) -> dict:
                 c_g=_vec(draws, "c", Kpsi - 1, rows), d_g=_vec(draws, "d", Kpsi - 1, rows),
                 c0_g=s("c_0"), d0_g=s("d_0"), b0_g=s("b_0"), mu_delta_g=s("mu_delta"),
                 sigma_b_g=_vec(draws, "sigma_b", 2, rows),
-                flip_q_g=s("flip_q").astype(int), flip_psi_g=s("flip_psi").astype(int))
+                flip_q_g=s("flip_q").astype(int), flip_psi_g=s("flip_psi").astype(int),
+                **xpsi_prior(draws, rows))
+
+
+XPSI_SCALE = ("s_xpsi", "sigma_xpsi", "sigma_x_psi", "tau_xpsi", "s_psi")
+
+
+def xpsi_prior(draws: pd.DataFrame, rows) -> dict:
+    """The training run's x_psi ~ N(0, s^2) scale per copy, when it has one."""
+    col = [k for k in XPSI_SCALE if k in draws.columns]
+    if not col:
+        return dict(xpsi_normal=0, s_xpsi_g=np.ones(len(rows)))
+    return dict(xpsi_normal=1, s_xpsi_g=draws[col[0]].to_numpy()[rows])
 
 
 def anchor_block(train_data: dict) -> dict:
