@@ -31,8 +31,8 @@ def G():
 
 def test_split_is_the_note_split(sample):
     train, valid = training_split()
-    assert len(train) == 442 and len(valid) == 110
-    assert not set(train) & set(valid) and set(train) | set(valid) == set(sample.index)
+    assert len(train) == 441 and len(valid) == 110          # ZTF18aamlhee fails peak_anchored
+    assert not set(train) & set(valid) and set(train) | set(valid) == set(sample.index) - {"ZTF18aamlhee"}
     per_fifth = x1_fifth(sample.loc[valid]).value_counts().sort_index().tolist()
     assert per_fifth == [N_VALID_PER_FIFTH] * 5
     assert training_split() == (train, valid)          # deterministic
