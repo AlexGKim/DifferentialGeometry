@@ -10,13 +10,18 @@ ap = argparse.ArgumentParser()
 ap.add_argument('--data', required=True); ap.add_argument('--init', required=True)
 ap.add_argument('--warmup', type=int, default=300); ap.add_argument('--draws', type=int, default=600)
 ap.add_argument('--max-depth', type=int, default=12); ap.add_argument('--seed', type=int, default=1)
-ap.add_argument('--out', required=True); ap.add_argument('--delta', type=float, default=0.8); ap.add_argument('--modejump', default=None); ap.add_argument('--jumpall', default=None); ap.add_argument('--jump-every', type=int, default=2); ap.add_argument('--adapt-from', default=None); ap.add_argument('--tag', default=''); ap.add_argument('--metric-from', default=None); ap.add_argument('--stepsize', type=float, default=1e-3)
+ap.add_argument('--out', required=True); ap.add_argument('--model', default='xgq', choices=['xgq', 'xgq1n']); ap.add_argument('--delta', type=float, default=0.8); ap.add_argument('--modejump', default=None); ap.add_argument('--jumpall', default=None); ap.add_argument('--jump-every', type=int, default=2); ap.add_argument('--adapt-from', default=None); ap.add_argument('--tag', default=''); ap.add_argument('--metric-from', default=None); ap.add_argument('--stepsize', type=float, default=1e-3)
 A = ap.parse_args(); os.makedirs(A.out, exist_ok=True)
 TD = build(json.load(open(A.data))); logp, constrain, dim = make_logp(TD)
+if A.model == 'xgq1n':   # one direction, normal amplitude prior: stan/rot_xgq1n.stan, gated by jax/check_xgq1n.py
+    from dgsn_jax1n import make_logp1n, unconstrain1n
+    logp, constrain, dim = make_logp1n(TD); unconstrain = unconstrain1n
 PREV = None
 if os.path.exists(f'{A.out}/draws.csv') and not A.warmup:      # resume after a restart
     from dgsn_jax import csv_draw
-    PREV = pd.read_csv(f'{A.out}/draws.csv'); p0 = csv_draw(PREV.iloc[-1])
+    PREV = pd.read_csv(f'{A.out}/draws.csv')
+    nm = ('w_coef', 'm_peak', 'c_bar', 'c_dev', 'b_0', 'x_s', 'x_p_dev', 'x_psi_dev', 'mu_delta', 'd_dev', 'sigma_b', 'z_zp', 'z_off')
+    p0 = csv_draw(PREV.iloc[-1], names=nm + (('s_psi',) if A.model == 'xgq1n' else ()))
     for b in ['c_dev', 'x_s', 'x_p_dev', 'x_psi_dev', 'd_dev']: p0[b] = p0[b] - p0[b].mean()
     x = jnp.asarray(unconstrain(TD, p0)); A.seed += 1000 + len(PREV)
 else:
