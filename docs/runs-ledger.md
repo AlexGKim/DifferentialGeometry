@@ -4039,8 +4039,9 @@ python scripts/stage4_diag.py runs/stage4-n441/xgq1n-n441 ZTF19aaujzqh
 ```
 
 `xgq_scale.py`'s gate passed for every chain (carried objects' `ll_sn` to 6e-12).
-Warmup 500, then 1000 draws per chain, about 7 h and 14 h wall on four cores of
-an Apple laptop. The run was restarted once from scratch after a reboot.
+Warmup 500, then 1000 draws per chain: about 7.3 h of warmup and 6.6 to 7.1 h of
+draws per chain (logged 26423 s, then 50125 to 51932 s in all), four chains at once
+on an Apple laptop. The run was restarted once from scratch after a reboot.
 
 ### Diagnostics (`scripts/stage4_diag.py`, 4 x 1000)
 
