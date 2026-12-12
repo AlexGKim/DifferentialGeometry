@@ -43,7 +43,7 @@ import pandas as pd
 from dgsn.data.sample import QUALITY_MASK, analysis_sample, light_curve, stage3_sample
 from dgsn.stan import data as D
 
-BANDS = ("ztfg", "ztfr")
+BANDS = ["ztfg", "ztfr"]   # a list so that --bands can set it in place
 
 
 def epochs(name: str, t0: float, z: float) -> tuple[pd.DataFrame, pd.DataFrame]:
@@ -158,7 +158,10 @@ def main() -> None:
     ap.add_argument("--n-per-fifth", type=int, default=12,
                     help="stage-3 subset to flag: 12 per fifth is the 60-object sample")
     ap.add_argument("--out", type=Path, default=Path("runs/multifield"))
+    ap.add_argument("--bands", nargs="+", default=["ztfg", "ztfr"],
+                    help="ztfg ztfr by default; add ztfi for the g/r/i widths (2026-12-12)")
     a = ap.parse_args()
+    BANDS[:] = a.bands
     a.out.mkdir(parents=True, exist_ok=True)
 
     s = analysis_sample()

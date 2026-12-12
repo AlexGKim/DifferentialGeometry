@@ -10,9 +10,13 @@ ap = argparse.ArgumentParser()
 ap.add_argument('--data', required=True); ap.add_argument('--init', required=True)
 ap.add_argument('--warmup', type=int, default=300); ap.add_argument('--draws', type=int, default=600)
 ap.add_argument('--max-depth', type=int, default=12); ap.add_argument('--seed', type=int, default=1)
-ap.add_argument('--out', required=True); ap.add_argument('--model', default='xgq', choices=['xgq', 'xgq1n']); ap.add_argument('--delta', type=float, default=0.8); ap.add_argument('--modejump', default=None); ap.add_argument('--jumpall', default=None); ap.add_argument('--jump-every', type=int, default=2); ap.add_argument('--adapt-from', default=None); ap.add_argument('--tag', default=''); ap.add_argument('--metric-from', default=None); ap.add_argument('--stepsize', type=float, default=1e-3)
+ap.add_argument('--out', required=True); ap.add_argument('--model', default='xgq', choices=['xgq', 'xgq1n', 'mean3']); ap.add_argument('--delta', type=float, default=0.8); ap.add_argument('--modejump', default=None); ap.add_argument('--jumpall', default=None); ap.add_argument('--jump-every', type=int, default=2); ap.add_argument('--adapt-from', default=None); ap.add_argument('--tag', default=''); ap.add_argument('--metric-from', default=None); ap.add_argument('--stepsize', type=float, default=1e-3)
 A = ap.parse_args(); os.makedirs(A.out, exist_ok=True)
-TD = build(json.load(open(A.data))); logp, constrain, dim = make_logp(TD)
+if A.model == 'mean3':   # stan/rot_mean3.stan, every object on one mean curve in g/r or g/r/i: jax/check_mean3.py
+    import dgsn_jax_mean3 as M3
+    TD = M3.build(json.load(open(A.data))); logp, constrain, dim, _ = M3.make_logp(TD); unconstrain = M3.unconstrain
+else:
+    TD = build(json.load(open(A.data))); logp, constrain, dim = make_logp(TD)
 if A.model == 'xgq1n':   # one direction, normal amplitude prior: stan/rot_xgq1n.stan, gated by jax/check_xgq1n.py
     from dgsn_jax1n import make_logp1n, unconstrain1n
     logp, constrain, dim = make_logp1n(TD); unconstrain = unconstrain1n
@@ -31,7 +35,12 @@ if MF:      # xgq_scale.py's metric-c.json or a resume's adapt.json; the dense H
     imm = jnp.asarray(json.load(open(MF))['inv_metric'])
     assert imm.shape == (dim,), f'metric has {imm.shape[0]} entries, the model {dim}'
 else:
-    h = -np.diag(np.asarray(jax.jit(jax.hessian(logp))(x)))
+    # the Hessian's diagonal one coordinate at a time (lax.map of a jvp of the
+    # gradient): the same numbers as diag(jax.hessian), without holding the
+    # dense Hessian's forward-over-reverse tape, which ran the cloud out of
+    # memory at g/r/i's 8,000 epochs (2026-12-12)
+    gl = jax.grad(logp)
+    h = -np.asarray(jax.jit(lambda x: jax.lax.map(lambda e: jax.jvp(gl, (x,), (e,))[1] @ e, jnp.eye(dim)))(x))
     imm = jnp.asarray(np.where(h > 0, 1 / np.maximum(h, 1e-12), 1.0).clip(1e-10, 10.0))
 MV = None
 if A.modejump:

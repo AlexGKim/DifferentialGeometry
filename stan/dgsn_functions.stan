@@ -1021,4 +1021,143 @@ functions {
     }
     return -0.5 * total;
   }
+
+  // ---- g/r/i on one mean curve (2026-12-12) ------------------------------
+  // stan/rot_mean3.stan: the curve in (g, r, i) magnitude space, its unit
+  // tangent (cos th cos psi, cos th sin psi, sin th) with psi the in-plane
+  // angle of Eq. (tangangle) and th the elevation toward the i axis.  Both
+  // are expanded on the turning basis, constants carried beside it:
+  // psi = -pi/2 + d0 + Xu d, th = e0 + Xu e.  th = 0 is the g/r curve.  No
+  // departure modes, so the tables below are global and built once per
+  // density evaluation rather than once per supernova.
+
+  // Integral of the three tangent components from 0 to every edge: (2m+1) x 3.
+  matrix curve3_prefix(vector d, real d0, vector e, real e0,
+                       matrix Xu_nodes, vector jacw_u, int m, int J) {
+    vector[rows(Xu_nodes)] psi = -pi() / 2 + d0 + Xu_nodes * d;
+    vector[rows(Xu_nodes)] th = e0 + Xu_nodes * e;
+    matrix[2 * m + 1, 3] C;
+    C[:, 1] = prefix_from_zero(cos(th) .* cos(psi) .* jacw_u, m, J);
+    C[:, 2] = prefix_from_zero(cos(th) .* sin(psi) .* jacw_u, m, J);
+    C[:, 3] = prefix_from_zero(sin(th) .* jacw_u, m, J);
+    return C;
+  }
+
+  // gamma(s) for arclengths s: the prefix to the panel edge plus a fresh
+  // J-point rule over the remainder, as curve_fast.  N x 3.
+  matrix curve3_at(vector s, matrix C3, vector d, real d0, vector e, real e0,
+                   real ulo, real uhi, real delta, vector edges_u,
+                   vector xg, vector wg, row_vector P0, matrix T) {
+    int N = rows(s);
+    int J = rows(xg);
+    matrix[N, 3] g;
+    vector[rows(d)] Td = T * d;
+    vector[rows(e)] Te = T * e;
+    real offp = -pi() / 2 + d0 - P0 * Td;
+    real offt = e0 - P0 * Te;
+    vector[N] u;
+    vector[N] e0u;
+    array[N] int q;
+    for (i in 1:N) {
+      u[i] = u_of_s(s[i], delta);
+      q[i] = panel_of(u[i], edges_u);
+      e0u[i] = edges_u[q[i]];
+    }
+    {
+      row_vector[N] hw = 0.5 * (u - e0u)';
+      matrix[J, N] Un = rep_matrix(0.5 * (u + e0u)', J) + xg * hw;
+      vector[J * N] uf = to_vector(Un);
+      vector[J * N] ps = offp + legendre_series(uf, Td, ulo, uhi);
+      vector[J * N] ts = offt + legendre_series(uf, Te, ulo, uhi);
+      vector[J * N] jc = cosh(uf);
+      row_vector[N] sw = hw * delta;
+      matrix[J, N] X = to_matrix(jc .* cos(ts) .* cos(ps), J, N);
+      matrix[J, N] Y = to_matrix(jc .* cos(ts) .* sin(ps), J, N);
+      matrix[J, N] Z = to_matrix(jc .* sin(ts), J, N);
+      g[:, 1] = C3[q, 1] + ((wg' * X) .* sw)';
+      g[:, 2] = C3[q, 2] + ((wg' * Y) .* sw)';
+      g[:, 3] = C3[q, 3] + ((wg' * Z) .* sw)';
+    }
+    return g;
+  }
+
+  // arclength_fast with the prefix table Cv passed in (the mean traversal is
+  // global) and x_s already carrying the anchor, x_s_a = x_s - anchor . b.
+  vector arclength_mean(vector p, real x_s_a, vector Cv, vector b,
+                        real vlo, real vhi, real delta_p, vector edges_v,
+                        vector xg, vector wg) {
+    int N = rows(p);
+    int J = rows(xg);
+    vector[N] v;
+    vector[N] e0;
+    vector[N] Cq;
+    for (i in 1:N) {
+      v[i] = v_of_p(p[i], delta_p);
+      int q = panel_of(v[i], edges_v);
+      e0[i] = edges_v[q];
+      Cq[i] = Cv[q];
+    }
+    {
+      row_vector[N] hw = 0.5 * (v - e0)';
+      matrix[J, N] Vn = rep_matrix(0.5 * (v + e0)', J) + xg * hw;
+      vector[J * N] vf = to_vector(Vn);
+      vector[J * N] gq = exp(legendre_series(vf, b, vlo, vhi)) .* cosh(vf);
+      row_vector[N] part = (delta_p * wg') * to_matrix(gq, J, N);
+      return exp(x_s_a) * (Cq + (part .* hw)');
+    }
+  }
+
+  // -1/2 (-2 ln L) over a slice of supernovae, mixture likelihood and per-chip
+  // calibration as partial_sum_floor_rot_mix.  Placement: g = gamma_g + m_peak,
+  // r = gamma_r + m_peak - colr, i = gamma_i + m_peak - colr - cri, so colr is
+  // g - r and cri is r - i at the anchor.
+  real partial_sum_mean3(array[] int sn, int first, int last,
+                   vector dt, vector f, vector sig_f, vector sfrac,
+                   vector g_scale, vector g_add, array[] int band,
+                   array[] int start, array[] int stop, vector z,
+                   vector m_peak, vector colr, vector cri, vector x_s_a, vector delta_t,
+                   vector Cv, vector b, matrix C3, vector d, real d0, vector e, real e0,
+                   real pmin, real pmax, real smin, real smax,
+                   real eps, real eps_t, real eps_s, real zp,
+                   real vlo, real vhi, real delta_p, vector edges_v,
+                   real ulo, real uhi, real delta, vector edges_u,
+                   vector xg, vector wg, row_vector P0, matrix T,
+                   real mix_eps, real mix_k) {
+    real total = 0;
+    for (n in sn) {
+      int lo = start[n];
+      int hi = stop[n];
+      int Nn = hi - lo + 1;
+      vector[Nn] p_hat;
+      vector[Nn] lw;
+      vector[Nn] s_hat;
+      vector[Nn] lf;
+      for (i in 1:Nn) {
+        real w = ((dt[lo + i - 1] - delta_t[n]) / (1 + z[n]) - pmin) / (pmax - pmin);
+        p_hat[i] = pmin + (pmax - pmin) * clamp01(w, eps);
+        lw[i] = log_taper(w, eps_t);
+      }
+      {
+        vector[Nn] s = arclength_mean(p_hat, x_s_a[n], Cv, b, vlo, vhi, delta_p,
+                                      edges_v, xg, wg);
+        for (i in 1:Nn)
+          s_hat[i] = smin + (smax - smin) * clamp01((s[i] - smin) / (smax - smin), eps_s);
+      }
+      {
+        matrix[Nn, 3] g = curve3_at(s_hat, C3, d, d0, e, e0, ulo, uhi, delta, edges_u,
+                                    xg, wg, P0, T);
+        for (i in 1:Nn) {
+          int bd = band[lo + i - 1];
+          real mag = bd == 1 ? g[i, 1] + m_peak[n]
+                   : (bd == 2 ? g[i, 2] + m_peak[n] - colr[n]
+                              : g[i, 3] + m_peak[n] - colr[n] - cri[n]);
+          lf[i] = -0.4 * log(10) * (mag - zp);
+        }
+      }
+      total += neg2_loglike_mix(f[lo:hi], sig_f[lo:hi],
+                                g_scale[lo:hi] .* exp(lf) + g_add[lo:hi],
+                                exp(lw), sfrac[lo:hi], mix_eps, mix_k);
+    }
+    return -0.5 * total;
+  }
 }
