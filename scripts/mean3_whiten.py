@@ -15,7 +15,10 @@ covariance of the shared block, Sigma = (H^-1)_ww, then w0 = the mode's
 shared values and L = chol(Sigma).  Constant L: the posterior is unchanged.
 Reported: the largest eigenvalue of H in marginal-sd units before and after,
 which sets the step size a diagonal metric can take.  Refuses a Hessian that
-is not positive definite (flat or negative directions: shorten Ke).
+is not positive definite (flat or negative directions: shorten Ke) unless
+--abs-eig, which whitens with |H| (eigenvalues replaced by their absolute
+values): any constant L leaves the posterior unchanged, it only sets the
+coordinates, so this is safe wherever L-BFGS stopped short of a mode.
 """
 import argparse, json, os, sys, time
 from pathlib import Path
@@ -37,6 +40,7 @@ def main():
     ap.add_argument("--data", required=True); ap.add_argument("--init", required=True)
     ap.add_argument("--out", required=True); ap.add_argument("--Ke", type=int, default=None)
     ap.add_argument("--iters", type=int, default=10000)
+    ap.add_argument("--abs-eig", action="store_true", help="whiten with |H| when -H is not positive definite")
     a = ap.parse_args()
     d = json.loads(Path(a.data).read_text())
     for k in ("w0", "L", "n_w"): d.pop(k, None)
@@ -54,7 +58,10 @@ def main():
     H = -np.asarray(jax.jit(lambda x: jax.lax.map(lambda e: jax.jvp(gl, (x,), (e,))[1], jnp.eye(dim)))(jnp.asarray(r.x)))
     H = 0.5 * (H + H.T)
     ev = np.linalg.eigvalsh(H)
-    if ev[0] <= 0:
+    if ev[0] <= 0 and a.abs_eig:
+        w, V = np.linalg.eigh(H); print(f"-Hessian has {int((w <= 0).sum())} eigenvalues <= 0 (smallest {w[0]:.3g}): whitening with |H|")
+        H = (V * np.maximum(np.abs(w), 1e-10 * w[-1])) @ V.T
+    elif ev[0] <= 0:
         sys.exit(f"-Hessian not positive definite (smallest eigenvalue {ev[0]:.3g}): shorten Ke")
     S = np.linalg.inv(H)[:nw, :nw]           # w is the first block of the layout
     Lc = np.linalg.cholesky(S)
