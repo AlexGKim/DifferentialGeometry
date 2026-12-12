@@ -242,7 +242,7 @@ def main():
         key, k1, k2 = jax.random.split(key, 3)
         warm = blackjax.window_adaptation(blackjax.nuts, logp, target_acceptance_rate=0.8, max_num_doublings=10)
         (st, par), _ = warm.run(k1, jnp.asarray(r.x), num_steps=a.warmup)
-        kern = jax.jit(blackjax.nuts(logp, **par, max_num_doublings=10).step)
+        kern = jax.jit(blackjax.nuts(logp, **{k_: v_ for k_, v_ in par.items() if k_ != "max_num_doublings"}, max_num_doublings=10).step)
 
         def one(carry, k):
             s, i2 = kern(k, carry)
