@@ -10,7 +10,7 @@ ap = argparse.ArgumentParser()
 ap.add_argument('--data', required=True); ap.add_argument('--init', required=True)
 ap.add_argument('--warmup', type=int, default=300); ap.add_argument('--draws', type=int, default=600)
 ap.add_argument('--max-depth', type=int, default=12); ap.add_argument('--seed', type=int, default=1)
-ap.add_argument('--out', required=True); ap.add_argument('--model', default='xgq', choices=['xgq', 'xgq1n', 'mean3']); ap.add_argument('--delta', type=float, default=0.8); ap.add_argument('--modejump', default=None); ap.add_argument('--jumpall', default=None); ap.add_argument('--jump-every', type=int, default=2); ap.add_argument('--adapt-from', default=None); ap.add_argument('--tag', default=''); ap.add_argument('--metric-from', default=None); ap.add_argument('--stepsize', type=float, default=1e-3)
+ap.add_argument('--out', required=True); ap.add_argument('--model', default='xgq', choices=['xgq', 'xgq1n', 'mean3']); ap.add_argument('--delta', type=float, default=0.8); ap.add_argument('--modejump', default=None); ap.add_argument('--jumpall', default=None); ap.add_argument('--jump-every', type=int, default=2); ap.add_argument('--adapt-from', default=None); ap.add_argument('--tag', default=''); ap.add_argument('--metric-from', default=None); ap.add_argument('--stepsize', type=float, default=1e-3); ap.add_argument('--map-iters', type=int, default=0)
 A = ap.parse_args(); os.makedirs(A.out, exist_ok=True)
 if A.model == 'mean3':   # stan/rot_mean3.stan, every object on one mean curve in g/r or g/r/i: jax/check_mean3.py
     import dgsn_jax_mean3 as M3
@@ -30,6 +30,13 @@ if os.path.exists(f'{A.out}/draws.csv') and not A.warmup:      # resume after a 
     x = jnp.asarray(unconstrain(TD, p0)); A.seed += 1000 + len(PREV)
 else:
     x = jnp.asarray(unconstrain(TD, json.load(open(A.init))))
+if A.map_iters and PREV is None:   # L-BFGS toward the mode before warmup (2026-12-12): SALT2 starts sit 4-9 sigma off
+    from scipy.optimize import minimize
+    nvg = jax.jit(jax.value_and_grad(lambda t: -logp(t)))
+    r = minimize(lambda t: tuple(np.asarray(v, float) for v in nvg(jnp.asarray(t))), np.asarray(x), jac=True,
+                 method='L-BFGS-B', options=dict(maxiter=A.map_iters))
+    print(f'L-BFGS {r.nit} it: lp {-float(nvg(jnp.asarray(x))[0]):.1f} -> {-r.fun:.1f} ({r.message})', flush=True)
+    x = jnp.asarray(r.x)
 MF = A.metric_from or (A.adapt_from if not A.warmup else None)
 if MF:      # xgq_scale.py's metric-c.json or a resume's adapt.json; the dense Hessian is too big at large N
     imm = jnp.asarray(json.load(open(MF))['inv_metric'])

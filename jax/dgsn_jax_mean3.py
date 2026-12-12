@@ -71,11 +71,17 @@ def forward(TD, p, flat_eval=None):
     offp = -jnp.pi / 2 + d0 - TD['P0'] @ Td; offt = e0 - TD['P0'] @ Te
     u = jnp.arcsinh(s_hat / TD['delta']); q = panel(u, TD['eu']); eu0 = TD['eu'][q]
     hw = 0.5 * (u - eu0); Un = 0.5 * (u + eu0)[:, None] + hw[:, None] * xg
-    ps = offp + leg_series(Un, Td, TD['ulo'], TD['uhi']); ts = offt + leg_series(Un, Te, TD['ulo'], TD['uhi'])
+    ps = offp + leg_series(Un, Td, TD['ulo'], TD['uhi'])
     jc = jnp.cosh(Un) * wg; sw = hw * TD['delta']
-    gx = Cx[q] + (jc * jnp.cos(ts) * jnp.cos(ps)).sum(1) * sw
-    gy = Cy[q] + (jc * jnp.cos(ts) * jnp.sin(ps)).sum(1) * sw
-    gz = Cz[q] + (jc * jnp.sin(ts)).sum(1) * sw
+    if TD['n_band'] == 3:
+        ts = offt + leg_series(Un, Te, TD['ulo'], TD['uhi'])
+        gx = Cx[q] + (jc * jnp.cos(ts) * jnp.cos(ps)).sum(1) * sw
+        gy = Cy[q] + (jc * jnp.cos(ts) * jnp.sin(ps)).sum(1) * sw
+        gz = Cz[q] + (jc * jnp.sin(ts)).sum(1) * sw
+    else:   # th = 0 exactly: cos th = 1 and sin th = 0, so this is the same arithmetic minus the th series
+        gx = Cx[q] + (jc * jnp.cos(ps)).sum(1) * sw
+        gy = Cy[q] + (jc * jnp.sin(ps)).sum(1) * sw
+        gz = jnp.zeros_like(gx)
     band = TD['band']
     mag = jnp.where(band == 1, gx + p['m_peak'][i],
                     jnp.where(band == 2, gy + p['m_peak'][i] - p['colr'][i],
