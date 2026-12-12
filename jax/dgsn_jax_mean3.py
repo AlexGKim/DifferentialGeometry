@@ -2,10 +2,11 @@
 or (g, r, i).  Unconstrained coordinates in Stan's order; gated against
 CmdStan's log_prob by jax/check_mean3.py.
 
-Parameters, in order: b_til (Kq-1), d_til (Kpsi), e_til (Kpsi if n_band = 3),
-m_peak (N_sn, (5, 30)), c_bar ((-5, 5)), c_dev (stz N_sn), ci_bar ((-5, 5), if
-N_i > 0), ci_dev (stz N_i), b_0, x_s (stz N_sn), mu_delta ((-3, 3)), d_dev
-(stz N_sn), sigma_b (n_band, log), z_zp (N_grp), z_off (N_grp).
+Parameters, in order: w (n_w; (b_til, d_til, e_til, c_bar, ci_bar, b_0,
+mu_delta) = w0 + L w, with Ke terms of e_til if n_band = 3 and ci_bar if
+N_i > 0; the bounds of c_bar (5), ci_bar (5), b_0 and mu_delta (3) a hard
+box), m_peak (N_sn, (5, 30)), c_dev (stz N_sn), ci_dev (stz N_i), x_s (stz
+N_sn), d_dev (stz N_sn), sigma_b (n_band, log), z_zp (N_grp), z_off (N_grp).
 """
 import numpy as np
 import jax
@@ -23,16 +24,28 @@ def build(d):
     TD = build_xgq(dd)
     TD.update(n_band=int(d['n_band']), N_i=int(d['N_i']), i_index=np.asarray(d['i_index'], int),
               band=np.asarray(d['band'], int))
+    Ke = int(d.get('Ke', d['Kpsi'])); ne = Ke if TD['n_band'] == 3 else 0
+    nw = TD['Kq'] - 1 + TD['Kpsi'] + ne + (1 if TD['N_i'] > 0 else 0) + 3
+    TD.update(Ke=Ke, n_w=nw, w0=np.asarray(d.get('w0', np.zeros(nw)), float).reshape(nw),
+              L=np.asarray(d.get('L', np.eye(nw)), float).reshape(nw, nw))
     return TD
+
+
+def wslices(TD):
+    """(name, start, stop) of each shared parameter inside w0 + L w."""
+    ne = TD['Ke'] if TD['n_band'] == 3 else 0; nci = 1 if TD['N_i'] > 0 else 0
+    out, o = [], 0
+    for k, n in (('b_til', TD['Kq'] - 1), ('d_til', TD['Kpsi']), ('e_til', ne), ('c_bar', 1), ('ci_bar', nci),
+                 ('b_0', 1), ('mu_delta', 1)):
+        out.append((k, o, o + n)); o += n
+    return out
 
 
 def layout(TD):
     Kq, Kpsi, Ns = TD['Kq'], TD['Kpsi'], TD['N_sn']
-    ne = Kpsi if TD['n_band'] == 3 else 0
-    Ni = TD['N_i']; nci = 1 if Ni > 0 else 0
+    Ni = TD['N_i']
     ng = TD.get('N_grp', 0)
-    return [('b_til', Kq - 1), ('d_til', Kpsi), ('e_til', ne), ('m_peak', Ns), ('c_bar', 1), ('c_dev', Ns - 1),
-            ('ci_bar', nci), ('ci_dev', max(Ni - 1, 0)), ('b_0', 1), ('x_s', Ns - 1), ('mu_delta', 1),
+    return [('w', TD['n_w']), ('m_peak', Ns), ('c_dev', Ns - 1), ('ci_dev', max(Ni - 1, 0)), ('x_s', Ns - 1),
             ('d_dev', Ns - 1), ('sigma_b', TD['n_band']), ('z_zp', ng), ('z_off', ng)]
 
 
@@ -50,7 +63,8 @@ def forward(TD, p, flat_eval=None):
     b, d_til = p['b_til'], p['d_til']
     d0, d = d_til[0], d_til[1:]
     if TD['n_band'] == 3:
-        e0, e = p['e_til'][0], p['e_til'][1:]
+        e0 = p['e_til'][0]
+        e = jnp.concatenate([p['e_til'][1:], jnp.zeros(TD['Kpsi'] - TD['Ke'])])
     else:
         e0, e = 0.0, jnp.zeros(TD['Kpsi'] - 1)
     Cv = prefix(jnp.exp(TD['Xv'] @ b) * TD['jacw_v'], TD['m'], TD['J'])
@@ -95,19 +109,18 @@ def make_logp(TD):
     TDj = {k: (jnp.asarray(v) if isinstance(v, np.ndarray) else v) for k, v in TD.items()}
     sq = np.sqrt(TD['vhi'] - TD['vlo'])
     Ns, Ni = TD['N_sn'], TD['N_i']
+    WS = wslices(TD)
     has_i = jnp.asarray(TD['i_index'] > 0); ii = jnp.asarray(np.maximum(TD['i_index'] - 1, 0))
 
     def constrain(th):
         P = {k: th[offs[j]:offs[j + 1]] for j, (k, _) in enumerate(sizes)}
         lj = 0.0; out = {}
-        for k in ('b_til', 'd_til', 'e_til', 'z_zp', 'z_off'): out[k] = P[k]
+        for k in ('z_zp', 'z_off'): out[k] = P[k]
+        gw = TDj['w0'] + TDj['L'] @ P['w']
+        for k, a, b in WS: out[k] = gw[a:b]
+        for k in ('c_bar', 'b_0', 'mu_delta'): out[k] = out[k][0]
         x, j = lub(P['m_peak'], 5.0, 30.0); out['m_peak'] = x; lj += j.sum()
-        x, j = lub(P['c_bar'][0], -5.0, 5.0); out['c_bar'] = x; lj += j
-        if Ni > 0:
-            x, j = lub(P['ci_bar'], -5.0, 5.0); out['ci_bar'] = x; lj += j.sum()
-            out['ci_dev'] = stz(P['ci_dev'])
-        x, j = lub(P['b_0'][0], -20 * sq, 10 * sq); out['b_0'] = x; lj += j
-        x, j = lub(P['mu_delta'][0], -3.0, 3.0); out['mu_delta'] = x; lj += j
+        if Ni > 0: out['ci_dev'] = stz(P['ci_dev'])
         out['sigma_b'] = jnp.exp(P['sigma_b']); lj += P['sigma_b'].sum()
         for k in ('c_dev', 'x_s', 'd_dev'): out[k] = stz(P[k])
         out['delta_t'] = out['mu_delta'] + out['d_dev']
@@ -138,7 +151,9 @@ def make_logp(TD):
         lp += -0.5 * jnp.sum((p['sigma_b'] / 0.1) ** 2)          # constants dropped, as Stan's ~ drops them
         lp += -0.5 * jnp.sum((p['d_dev'] / TD['d_sd']) ** 2)
         lp += -0.5 * jnp.sum(p['z_zp'] ** 2) - 0.5 * jnp.sum(p['z_off'] ** 2)
-        oob = jnp.any(jnp.abs(p['x_s']) > 20)
+        oob = (jnp.any(jnp.abs(p['x_s']) > 20) | (jnp.abs(p['c_bar']) > 5) | (jnp.abs(p['mu_delta']) > 3)
+               | (p['b_0'] < -20 * sq) | (p['b_0'] > 10 * sq))
+        if Ni > 0: oob = oob | (jnp.abs(p['ci_bar'][0]) > 5)
         return jnp.where(oob, -jnp.inf, lp + jnp.sum(loglike_terms(p)))
 
     def per_object_ll(th):
@@ -151,16 +166,23 @@ def unconstrain(TD, p):
     sq = np.sqrt(TD['vhi'] - TD['vlo'])
     logit = lambda x, lo, hi: np.log((np.asarray(x, float) - lo) / (hi - np.asarray(x, float)))
     c = lambda v: np.asarray(v, float) - np.mean(v)
-    out = [p['b_til'], p['d_til'], p.get('e_til', []) if TD['n_band'] == 3 else [],
-           logit(p['m_peak'], 5.0, 30.0), [logit(float(np.squeeze(p['c_bar'])), -5.0, 5.0)], stz_free(c(p['c_dev']))]
+    gw = global_vector(TD, p)
+    out = [np.linalg.solve(TD['L'], gw - TD['w0']), logit(p['m_peak'], 5.0, 30.0), stz_free(c(p['c_dev']))]
     if TD['N_i'] > 0:
-        out += [np.atleast_1d(logit(np.atleast_1d(p['ci_bar']), -5.0, 5.0)),
-                stz_free(c(p['ci_dev'])) if TD['N_i'] > 1 else []]
-    out += [[logit(float(np.squeeze(p['b_0'])), -20 * sq, 10 * sq)], stz_free(c(p['x_s'])),
-            [logit(float(np.squeeze(p['mu_delta'])), -3.0, 3.0)], stz_free(c(p['d_dev'])),
+        out += [stz_free(c(p['ci_dev'])) if TD['N_i'] > 1 else []]
+    out += [stz_free(c(p['x_s'])), stz_free(c(p['d_dev'])),
             np.log(np.asarray(p['sigma_b'], float)),
             p.get('z_zp', np.zeros(TD.get('N_grp', 0))), p.get('z_off', np.zeros(TD.get('N_grp', 0)))]
     return np.concatenate([np.atleast_1d(np.asarray(o, float)) for o in out])
+
+
+def global_vector(TD, p):
+    """(b_til, d_til, e_til[:Ke], c_bar, ci_bar, b_0, mu_delta) from constrained values, as w0 + L w orders them."""
+    parts = []
+    for k, a, b in wslices(TD):
+        v = np.atleast_1d(np.asarray(p.get(k, []), float)).ravel()
+        parts.append(v[:b - a])
+    return np.concatenate(parts)
 
 
 NAMES = ('b_til', 'd_til', 'e_til', 'm_peak', 'c_bar', 'c_dev', 'ci_bar', 'ci_dev', 'b_0', 'x_s', 'mu_delta',

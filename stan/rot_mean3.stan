@@ -25,6 +25,17 @@
 // Likelihood, per-chip terms, priors on the shared parameters and their
 // bounds: rot_xgq's, band-indexed over n_band.  b_til, d_til and e_til are
 // flat, as b_til and d_til are in rot_xgq.
+//
+// Coordinates (2026-12-12).  The shared parameters are sampled as w with
+// (b_til, d_til, e_til, c_bar, ci_bar, b_0, mu_delta) = w0 + L w, w0 and L data
+// (L constant, so the posterior is unchanged; their bounds become a hard box).
+// Sampled raw, combinations of the turning coefficients that bend the curve
+// only within ~0.05 mag of g max are 1500x wider than their conditional
+// widths, and a diagonal metric collapsed the step size from 0.2 to 4e-4 at
+// the first window (gr and gri, 60 i-rich objects); rot_xgq's R is the same
+// fix.  L is the Cholesky factor of the inverse Hessian of that block at the
+// L-BFGS mode (scripts/mean3_whiten.py).  Ke <= Kpsi terms of th: th's top
+// coefficients were flat directions (negative curvature at 16).
 #include dgsn_functions.stan
 data {
 #include dgsn_grid_data.stan
@@ -50,6 +61,10 @@ data {
   vector<lower=0>[n_band] off_sd;
   int<lower=0, upper=N_sn> N_i;
   array[N_sn] int<lower=0, upper=N_i> i_index;
+  int<lower=1, upper=Kpsi> Ke;
+  int<lower=1> n_w;
+  vector[n_w] w0;
+  matrix[n_w, n_w] L;
 }
 transformed data {
 #include dgsn_grid_tdata.stan
@@ -57,8 +72,11 @@ transformed data {
   row_vector[Kq - 1] Qbar;
   row_vector[Kq - 1] anchor_v;
   array[N_sn] int sn_index;
-  int n_e = n_band == 3 ? Kpsi : 0;
+  int n_e = n_band == 3 ? Ke : 0;
   int n_ci = N_i > 0 ? 1 : 0;
+  real b0_hi = 10 * sqrt(vhi - vlo);
+  real b0_lo = -20 * sqrt(vhi - vlo);
+  if (n_w != Kq - 1 + Kpsi + n_e + n_ci + 3) reject("n_w must be Kq - 1 + Kpsi + n_e + n_ci + 3");
   real MAG2FRAC = 0.4 * log(10);
   for (n in 1:N_sn) sn_index[n] = n;
   for (n in 1:N_sn)
@@ -72,23 +90,25 @@ transformed data {
   anchor_v = P0v + Qbar;
 }
 parameters {
-  vector[Kq - 1] b_til;
-  vector[Kpsi] d_til;
-  vector[n_e] e_til;
+  vector[n_w] w;
   vector<lower=5, upper=30>[N_sn] m_peak;
-  real<lower=-5, upper=5> c_bar;
   sum_to_zero_vector[N_sn] c_dev;
-  vector<lower=-5, upper=5>[n_ci] ci_bar;
   sum_to_zero_vector[N_i > 0 ? N_i : 1] ci_dev;   // one unused zero when N_i = 0: Stan has no empty sum_to_zero_vector
-  real<lower = -20 * sqrt(vhi - vlo), upper = 10 * sqrt(vhi - vlo)> b_0;
   sum_to_zero_vector[N_sn] x_s;
-  real<lower=-3, upper=3> mu_delta;
   sum_to_zero_vector[N_sn] d_dev;
   vector<lower=0>[n_band] sigma_b;
   vector[N_grp] z_zp;
   vector[N_grp] z_off;
 }
 transformed parameters {
+  vector[n_w] gw = w0 + L * w;
+  vector[Kq - 1] b_til = gw[1:(Kq - 1)];
+  vector[Kpsi] d_til = gw[Kq:(Kq + Kpsi - 1)];
+  vector[n_e] e_til = gw[(Kq + Kpsi):(Kq + Kpsi + n_e - 1)];
+  real c_bar = gw[Kq + Kpsi + n_e];
+  vector[n_ci] ci_bar = gw[(Kq + Kpsi + n_e + 1):(Kq + Kpsi + n_e + n_ci)];
+  real b_0 = gw[Kq + Kpsi + n_e + n_ci + 1];
+  real mu_delta = gw[Kq + Kpsi + n_e + n_ci + 2];
   vector[N_sn] delta_t = mu_delta + d_dev;
   vector[N_sn] x_s_tot = x_s + b_0 * inv_sqrt(vhi - vlo);
   vector[N_sn] colr = c_bar + c_dev;
@@ -97,6 +117,9 @@ transformed parameters {
     if (i_index[n] > 0) cri[n] = ci_bar[1] + ci_dev[i_index[n]];
 }
 model {
+  if (abs(c_bar) > 5 || abs(mu_delta) > 3 || b_0 < b0_lo || b_0 > b0_hi
+      || (n_ci > 0 && abs(ci_bar[1]) > 5))
+    target += negative_infinity();
   sigma_b ~ normal(0, 0.1);
   x_s ~ uniform(-20, 20);
   d_dev ~ normal(0, d_sd);
@@ -105,8 +128,9 @@ model {
   {
     vector[Kpsi - 1] d = d_til[2:Kpsi];
     real d0 = d_til[1];
-    vector[Kpsi - 1] e = n_e > 0 ? e_til[2:Kpsi] : rep_vector(0, Kpsi - 1);
+    vector[Kpsi - 1] e = rep_vector(0, Kpsi - 1);
     real e0 = n_e > 0 ? e_til[1] : 0;
+    if (n_e > 1) e[1:(n_e - 1)] = e_til[2:n_e];
     vector[2 * m + 1] Cv = prefix_from_zero(exp(Xv_nodes * b_til) .* jacw_v, m, J);
     matrix[2 * m + 1, 3] C3 = curve3_prefix(d, d0, e, e0, Xu_nodes, jacw_u, m, J);
     vector[N_sn] x_s_a = x_s_tot - anchor_v * b_til;

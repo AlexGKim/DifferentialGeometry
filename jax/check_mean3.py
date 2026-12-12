@@ -10,7 +10,7 @@ import numpy as np
 import jax, jax.numpy as jnp
 jax.config.update("jax_enable_x64", True)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from dgsn_jax_mean3 import build, make_logp, unconstrain
+from dgsn_jax_mean3 import build, make_logp, unconstrain, global_vector
 from cmdstanpy import CmdStanModel
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -35,12 +35,10 @@ worst = dict(lp=0.0, grad=0.0)
 for k in range(A.points):
     p = start_point(d, json.load(open(A.start)), rng, jitter=1.0)
     lj, gj = vg(jnp.asarray(unconstrain(TD, p)))
-    sp = {k: np.asarray(v).tolist() for k, v in p.items()}
-    for k in ('e_til', 'ci_bar'):
-        sp.setdefault(k, [])
+    sp = {k: np.asarray(v).tolist() for k, v in p.items()
+          if k not in ('b_til', 'd_til', 'e_til', 'c_bar', 'ci_bar', 'b_0', 'mu_delta')}
+    sp['w'] = np.linalg.solve(TD['L'], global_vector(TD, p) - TD['w0']).tolist()
     sp.setdefault('ci_dev', [0.0])
-    for k in ('c_bar', 'b_0', 'mu_delta'):
-        sp[k] = float(np.ravel(sp[k])[0])
     ls = sm.log_prob(sp, A.data, jacobian=True, sig_figs=18)
     gs = ls.iloc[0, 1:].to_numpy(float)
     assert gs.shape == (dim,), (gs.shape, dim)
