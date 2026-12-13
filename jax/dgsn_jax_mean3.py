@@ -27,7 +27,7 @@ def build(d):
     Ke = int(d.get('Ke', d['Kpsi'])); ne = Ke if TD['n_band'] == 3 else 0
     nw = TD['Kq'] - 1 + TD['Kpsi'] + ne + (1 if TD['N_i'] > 0 else 0) + 3
     TD.update(Ke=Ke, n_w=nw, w0=np.asarray(d.get('w0', np.zeros(nw)), float).reshape(nw),
-              L=np.asarray(d.get('L', np.eye(nw)), float).reshape(nw, nw))
+              L=np.asarray(d.get('L', np.eye(nw)), float).reshape(nw, nw), dt_cap=float(d.get('dt_cap', 10.0)))
     return TD
 
 
@@ -152,7 +152,7 @@ def make_logp(TD):
         lp += -0.5 * jnp.sum((p['d_dev'] / TD['d_sd']) ** 2)
         lp += -0.5 * jnp.sum(p['z_zp'] ** 2) - 0.5 * jnp.sum(p['z_off'] ** 2)
         oob = (jnp.any(jnp.abs(p['x_s']) > 20) | (jnp.abs(p['c_bar']) > 5) | (jnp.abs(p['mu_delta']) > 3)
-               | (p['b_0'] < -20 * sq) | (p['b_0'] > 10 * sq))
+               | (p['b_0'] < -20 * sq) | (p['b_0'] > 10 * sq) | jnp.any(jnp.abs(p['delta_t']) > TD['dt_cap']))
         if Ni > 0: oob = oob | (jnp.abs(p['ci_bar'][0]) > 5)
         return jnp.where(oob, -jnp.inf, lp + jnp.sum(loglike_terms(p)))
 

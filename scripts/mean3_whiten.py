@@ -44,7 +44,7 @@ def main():
     a = ap.parse_args()
     d = json.loads(Path(a.data).read_text())
     for k in ("w0", "L", "n_w"): d.pop(k, None)
-    d["Ke"] = a.Ke or d.get("Ke", d["Kpsi"])
+    d["Ke"] = a.Ke or d.get("Ke", d["Kpsi"]); d.setdefault("dt_cap", 10.0)
     TD = M3.build(d); nw = TD["n_w"]
     d["n_w"] = nw; d["w0"] = [0.0] * nw; d["L"] = np.eye(nw).tolist()
     logp, constrain, dim, _ = M3.make_logp(TD)

@@ -36,6 +36,13 @@
 // fix.  L is the Cholesky factor of the inverse Hessian of that block at the
 // L-BFGS mode (scripts/mean3_whiten.py).  Ke <= Kpsi terms of th: th's top
 // coefficients were flat directions (negative curvature at 16).
+//
+// Window escapes (2026-12-13).  Without departure modes some objects shift
+// delta_t by weeks (-53 d, -21 d, +25 d at 60 i-rich SNe) so the phase taper
+// drops their awkward epochs, which outweighs the N(0, d_sd) prior; through
+// sum-to-zero d_dev this also pinned mu_delta on its box.  delta_t is boxed at
+// |delta_t| <= dt_cap (10 d, ~3 d_sd), as the out-of-sample fits reject
+// |d| > 3 d_sd.  Alex's choice.
 #include dgsn_functions.stan
 data {
 #include dgsn_grid_data.stan
@@ -65,6 +72,7 @@ data {
   int<lower=1> n_w;
   vector[n_w] w0;
   matrix[n_w, n_w] L;
+  real<lower=0> dt_cap;   // |delta_t| <= dt_cap (days), hard box: no window escapes (2026-12-13)
 }
 transformed data {
 #include dgsn_grid_tdata.stan
@@ -118,7 +126,7 @@ transformed parameters {
 }
 model {
   if (abs(c_bar) > 5 || abs(mu_delta) > 3 || b_0 < b0_lo || b_0 > b0_hi
-      || (n_ci > 0 && abs(ci_bar[1]) > 5))
+      || (n_ci > 0 && abs(ci_bar[1]) > 5) || max(abs(delta_t)) > dt_cap)
     target += negative_infinity();
   sigma_b ~ normal(0, 0.1);
   x_s ~ uniform(-20, 20);
