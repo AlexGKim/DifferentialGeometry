@@ -92,6 +92,7 @@ def softplus(x, e):
     z = x / e; return e * (jnp.maximum(z, 0) + jnp.log1p(jnp.exp(-jnp.abs(z))))
 def clamp01(w, e): return softplus(w, e) - softplus(w - 1, e)
 def log_taper(w, et):
+    if et == 0: return jnp.zeros_like(w)      # taper off: stan/dgsn_functions.stan log_taper
     e = softplus(-w, et / 10) + softplus(w - 1, et / 10); return -(e / et) ** 2
 
 def leg_series(x, coef, lo, hi):

@@ -185,7 +185,11 @@ functions {
   }
 
   // log of the flux taper of Eq. (soft): softplus at eps_t/10, turn-off eps_t.
+  // eps_t = 0 turns the taper off (weight 1 for every epoch): the data window
+  // is then fixed by the catalogue t0 alone and a shift of delta_t cannot drop
+  // epochs from the likelihood (2026-12-13).
   real log_taper(real w, real eps_t) {
+    if (eps_t == 0) return 0;
     real e = softplus(-w, eps_t / 10) + softplus(w - 1, eps_t / 10);
     return -square(e / eps_t);
   }
