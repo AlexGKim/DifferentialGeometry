@@ -27,6 +27,7 @@ from scipy.optimize import minimize
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "jax"))
 from dgsn_jax_mean3 import build, forward  # noqa: E402
+from dgsn_jax import leg_series  # noqa: E402
 from dgsn.data.sample import analysis_sample  # noqa: E402
 from dgsn.salt.tracks import _model, g_maximum  # noqa: E402
 
@@ -55,6 +56,29 @@ def synth(like, p, mags, n_band, m, J):
              n_band=nb, N_i=1 if nb == 3 else 0, i_index=[1 if nb == 3 else 0], N_grp=0,
              grp=[0] * len(dt), zp_sd=[0.0] * nb, off_sd=[0.0] * nb)
     return d, mag, band
+
+
+def ls_angles(d, p, mags, nb):
+    """d_til (and e_til) by linear least squares on the track's own tangent
+    angles against its arclength from g maximum: a start for L-BFGS that does
+    not depend on the basis (delta) the --from run used."""
+    TD = build(d); Kpsi = d["Kpsi"]
+    dm = np.gradient(mags[:nb], axis=1)
+    sa = np.concatenate([[0.0], np.cumsum(np.sqrt((np.diff(mags[:nb], axis=1) ** 2).sum(0)))])
+    ig = np.argmin(np.abs(p)); sa = sa - sa[ig]
+    psi = np.unwrap(np.arctan2(dm[1], dm[0])); psi = psi - psi[ig] - np.pi / 2
+    u = jnp.asarray(np.arcsinh(sa / d["delta"]))[:, None]
+
+    def ang(c, off):
+        Tc = TD["T"] @ c[1:]
+        return off + c[0] - TD["P0"] @ Tc + np.asarray(leg_series(u, jnp.asarray(Tc), TD["ulo"], TD["uhi"]))[:, 0]
+    E = np.eye(Kpsi)
+    A = np.stack([ang(E[k], 0.0) - ang(0 * E[0], 0.0) for k in range(Kpsi)], 1)
+    out = [np.linalg.lstsq(A, psi - ang(0 * E[0], -np.pi / 2), rcond=None)[0]]
+    if nb == 3:
+        th = np.arctan2(dm[2], np.hypot(dm[0], dm[1]))
+        out.append(np.linalg.lstsq(A, th - ang(0 * E[0], 0.0), rcond=None)[0])
+    return out
 
 
 def fit(d, mag, x0, Kq, Kpsi, nb):
@@ -86,9 +110,13 @@ def main():
     ap.add_argument("--like", required=True, help="the g/r/i data.json; its sibling data-gr.json is read for n_band 2")
     ap.add_argument("--from", dest="src", default="/mnt/project-files/oos/kc12-normal1-n60")
     ap.add_argument("--out", required=True)
+    ap.add_argument("--delta", type=float, default=None, help="override the likes' arclength scale delta")
     a = ap.parse_args()
     likes = {3: json.loads(Path(a.like).read_text()),
              2: json.loads((Path(a.like).parent / "data-gr.json").read_text())}
+    if a.delta is not None:
+        for v in likes.values():
+            v["delta"] = a.delta
     x1 = float(analysis_sample().x1.median())
     p, mags = salt_track(x1)
     src = json.loads((Path(a.src) / "data.json").read_text())
@@ -105,10 +133,15 @@ def main():
         x0 = np.concatenate([b0, dpad, np.zeros(Kpsi if nb == 3 else 0),
                              [xs0, mags[0][np.argmin(np.abs(p))], 0.0, 0.3]])
         rows = []
-        for (m, J) in ((5, 8), (10, 12)):
+        # (10, 12) first, then (5, 8) from its optimum: from the LS start, L-BFGS on the
+        # coarse grid can stall (delta 0.05: rms 0.03 at (5, 8) against 0.01 via (10, 12))
+        for (m, J) in ((10, 12), (5, 8)):
             d, mag, band = synth(like, p, mags, nb, m, J)
+            if (m, J) == (10, 12) and like["delta"] != 0.005:   # the --from run's basis is delta 0.005
+                ls = ls_angles(d, p, mags, nb)
+                x0 = np.concatenate([b0, ls[0], ls[1] if nb == 3 else [], x0[-4:]])
             r, res, par = fit(d, mag, x0, Kq, Kpsi, nb)
-            x0 = r.x if (m, J) == (5, 8) else x0
+            x0 = r.x
             if (m, J) == (5, 8):
                 keep = {k: np.asarray(v).tolist() for k, v in par.items()}
             rows.append(f"  n_band {nb} (m, J) = ({m:2d}, {J:2d}): " + ", ".join(
