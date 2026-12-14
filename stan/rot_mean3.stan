@@ -125,7 +125,7 @@ transformed parameters {
     if (i_index[n] > 0) cri[n] = ci_bar[1] + ci_dev[i_index[n]];
 }
 model {
-  if (abs(c_bar) > 5 || abs(mu_delta) > 3 || b_0 < b0_lo || b_0 > b0_hi
+  if (abs(c_bar) > 5 || b_0 < b0_lo || b_0 > b0_hi
       || (n_ci > 0 && abs(ci_bar[1]) > 5) || max(abs(delta_t)) > dt_cap)
     target += negative_infinity();
   sigma_b ~ normal(0, 0.1);
@@ -134,6 +134,10 @@ model {
   // but an object that gives up on a band (colour -16, ln stretch -17, its epochs
   // absorbed by the outlier component) sits on a flat plateau with no gradient
   // back; the prior supplies it.
+  // mu_delta: normal(0, d_sd) instead of the +-3 d box (2026-12-14, Alex): with
+  // no taper the box protected nothing, and g/r/i's mean offset settles near
+  // -2.7 d, where the box (a wall after whitening) made the divergences.
+  mu_delta ~ normal(0, d_sd);
   x_s ~ normal(0, 1);
   c_dev ~ normal(0, 1);
   if (N_i > 1) ci_dev ~ normal(0, 1);
