@@ -129,7 +129,7 @@ def main():
     out = dict(x1_ref=x1)
     for nb in (2, 3):
         like = likes[nb]; Kq, Kpsi = like["Kq"], like["Kpsi"]
-        dpad = np.concatenate([d0, np.zeros(Kpsi - len(d0))])
+        dpad = np.concatenate([d0, np.zeros(max(Kpsi - len(d0), 0))])[:Kpsi]
         x0 = np.concatenate([b0, dpad, np.zeros(Kpsi if nb == 3 else 0),
                              [xs0, mags[0][np.argmin(np.abs(p))], 0.0, 0.3]])
         rows = []
