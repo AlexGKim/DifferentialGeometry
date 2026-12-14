@@ -129,7 +129,14 @@ model {
       || (n_ci > 0 && abs(ci_bar[1]) > 5) || max(abs(delta_t)) > dt_cap)
     target += negative_infinity();
   sigma_b ~ normal(0, 0.1);
-  x_s ~ uniform(-20, 20);
+  // Weak priors on the per-object deviations (2026-12-13, Alex): 4-7x their
+  // measured spread (colour sd 0.24, stretch 0.15-0.2), so they shape nothing,
+  // but an object that gives up on a band (colour -16, ln stretch -17, its epochs
+  // absorbed by the outlier component) sits on a flat plateau with no gradient
+  // back; the prior supplies it.
+  x_s ~ normal(0, 1);
+  c_dev ~ normal(0, 1);
+  if (N_i > 1) ci_dev ~ normal(0, 1);
   d_dev ~ normal(0, d_sd);
   z_zp ~ std_normal();
   z_off ~ std_normal();

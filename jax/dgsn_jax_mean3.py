@@ -150,8 +150,10 @@ def make_logp(TD):
         lp = lj
         lp += -0.5 * jnp.sum((p['sigma_b'] / 0.1) ** 2)          # constants dropped, as Stan's ~ drops them
         lp += -0.5 * jnp.sum((p['d_dev'] / TD['d_sd']) ** 2)
+        lp += -0.5 * (jnp.sum(p['x_s'] ** 2) + jnp.sum(p['c_dev'] ** 2))   # weak priors, rot_mean3.stan
+        if Ni > 1: lp += -0.5 * jnp.sum(p['ci_dev'] ** 2)
         lp += -0.5 * jnp.sum(p['z_zp'] ** 2) - 0.5 * jnp.sum(p['z_off'] ** 2)
-        oob = (jnp.any(jnp.abs(p['x_s']) > 20) | (jnp.abs(p['c_bar']) > 5) | (jnp.abs(p['mu_delta']) > 3)
+        oob = ((jnp.abs(p['c_bar']) > 5) | (jnp.abs(p['mu_delta']) > 3)
                | (p['b_0'] < -20 * sq) | (p['b_0'] > 10 * sq) | jnp.any(jnp.abs(p['delta_t']) > TD['dt_cap']))
         if Ni > 0: oob = oob | (jnp.abs(p['ci_bar'][0]) > 5)
         return jnp.where(oob, -jnp.inf, lp + jnp.sum(loglike_terms(p)))
