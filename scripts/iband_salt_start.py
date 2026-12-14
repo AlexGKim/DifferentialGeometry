@@ -51,6 +51,7 @@ def synth(like, p, mags, n_band, m, J):
     f = 10 ** (-0.4 * (mag - 30.0))
     d = {k: like[k] for k in ("Kpsi", "Kq", "delta", "delta_p", "pmin", "pmax", "smin", "smax", "gsmin", "gsmax",
                               "eps", "eps_t", "eps_s", "zp", "qbar_on", "qbar_npan", "d_sd", "mix_k")}
+    d.update({k: like[k] for k in ("lin_ext", "chart_rot", "Rchart") if k in like})
     d.update(m=m, J=J, xg=xg.tolist(), wg=wg.tolist(), N_sn=1, N=len(dt), dt=dt.tolist(), f=f.tolist(),
              sig_f=(0.01 * f).tolist(), band=band.tolist(), start=[1], stop=[len(dt)], z=[0.0], mix_eps=0.0,
              n_band=nb, N_i=1 if nb == 3 else 0, i_index=[1 if nb == 3 else 0], N_grp=0,
@@ -64,6 +65,8 @@ def ls_angles(d, p, mags, nb):
     not depend on the basis (delta) the --from run used."""
     TD = build(d); Kpsi = d["Kpsi"]
     dm = np.gradient(mags[:nb], axis=1)
+    if nb == 3 and d.get("chart_rot", 0):   # angles in the chart frame: T_chart = Rchart' T
+        dm = np.asarray(d["Rchart"]).T @ dm
     sa = np.concatenate([[0.0], np.cumsum(np.sqrt((np.diff(mags[:nb], axis=1) ** 2).sum(0)))])
     ig = np.argmin(np.abs(p)); sa = sa - sa[ig]
     psi = np.unwrap(np.arctan2(dm[1], dm[0])); psi = psi - psi[ig] - np.pi / 2

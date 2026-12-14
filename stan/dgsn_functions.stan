@@ -1085,6 +1085,30 @@ functions {
     return g;
   }
 
+  // Straight continuation past the turning range (2026-12-14): an epoch whose
+  // arclength s lies outside [smin, smax] sits at C(s_hat) + (s - s_hat) T(s_hat),
+  // on the end tangent, rather than on the end point.  g is curve3_at(s_hat, ...).
+  matrix curve3_ext(vector s, vector s_hat, matrix g, vector d, real d0, vector e, real e0,
+                    real ulo, real uhi, real delta, row_vector P0, matrix T) {
+    int N = rows(s);
+    matrix[N, 3] out = g;
+    vector[rows(d)] Td = T * d;
+    vector[rows(e)] Te = T * e;
+    real offp = -pi() / 2 + d0 - P0 * Td;
+    real offt = e0 - P0 * Te;
+    vector[N] u;
+    for (i in 1:N) u[i] = u_of_s(s_hat[i], delta);
+    {
+      vector[N] pe = offp + legendre_series(u, Td, ulo, uhi);
+      vector[N] te = offt + legendre_series(u, Te, ulo, uhi);
+      vector[N] r = s - s_hat;
+      out[:, 1] += r .* cos(te) .* cos(pe);
+      out[:, 2] += r .* cos(te) .* sin(pe);
+      out[:, 3] += r .* sin(te);
+    }
+    return out;
+  }
+
   // arclength_fast with the prefix table Cv passed in (the mean traversal is
   // global) and x_s already carrying the anchor, x_s_a = x_s - anchor . b.
   vector arclength_mean(vector p, real x_s_a, vector Cv, vector b,
@@ -1126,7 +1150,7 @@ functions {
                    real vlo, real vhi, real delta_p, vector edges_v,
                    real ulo, real uhi, real delta, vector edges_u,
                    vector xg, vector wg, row_vector P0, matrix T,
-                   real mix_eps, real mix_k) {
+                   real mix_eps, real mix_k, int lin_ext, int chart_rot, matrix Rchart) {
     real total = 0;
     for (n in sn) {
       int lo = start[n];
@@ -1141,15 +1165,17 @@ functions {
         p_hat[i] = pmin + (pmax - pmin) * clamp01(w, eps);
         lw[i] = log_taper(w, eps_t);
       }
-      {
-        vector[Nn] s = arclength_mean(p_hat, x_s_a[n], Cv, b, vlo, vhi, delta_p,
-                                      edges_v, xg, wg);
-        for (i in 1:Nn)
-          s_hat[i] = smin + (smax - smin) * clamp01((s[i] - smin) / (smax - smin), eps_s);
-      }
+      vector[Nn] s = arclength_mean(p_hat, x_s_a[n], Cv, b, vlo, vhi, delta_p,
+                                    edges_v, xg, wg);
+      for (i in 1:Nn)
+        s_hat[i] = smin + (smax - smin) * clamp01((s[i] - smin) / (smax - smin), eps_s);
       {
         matrix[Nn, 3] g = curve3_at(s_hat, C3, d, d0, e, e0, ulo, uhi, delta, edges_u,
                                     xg, wg, P0, T);
+        if (lin_ext == 1)
+          g = curve3_ext(s, s_hat, g, d, d0, e, e0, ulo, uhi, delta, P0, T);
+        if (chart_rot == 1)   // chart frame -> (g, r, i): the (psi, th) pole off the curve (2026-12-14)
+          g = g * Rchart';
         for (i in 1:Nn) {
           int bd = band[lo + i - 1];
           real mag = bd == 1 ? g[i, 1] + m_peak[n]

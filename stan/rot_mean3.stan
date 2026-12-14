@@ -73,6 +73,9 @@ data {
   vector[n_w] w0;
   matrix[n_w, n_w] L;
   real<lower=0> dt_cap;   // |delta_t| <= dt_cap (days), hard box: no window escapes (2026-12-13)
+  int<lower=0, upper=1> lin_ext;   // 1: straight continuation past [smin, smax] (2026-12-14)
+  int<lower=0, upper=1> chart_rot; // 1: tangent (cos th cos psi, cos th sin psi, sin th) is in the chart frame Rchart' (g, r, i)
+  matrix[3, 3] Rchart;             // orthonormal; its third column is the chart's pole in (g, r, i)
 }
 transformed data {
 #include dgsn_grid_tdata.stan
@@ -167,6 +170,6 @@ model {
                          Cv, b_til, C3, d, d0, e, e0,
                          pmin, pmax, smin, smax, eps, eps_t, eps_s, zp,
                          vlo, vhi, delta_p, edges_v, ulo, uhi, delta, edges_u,
-                         xg, wg, P0, T, mix_eps, mix_k);
+                         xg, wg, P0, T, mix_eps, mix_k, lin_ext, chart_rot, Rchart);
   }
 }

@@ -50,10 +50,12 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", required=True)
     ap.add_argument("--valid", action="store_true")
+    ap.add_argument("--names", default=None, help="JSON list of object names (overrides the i-rich 60)")
     ap.add_argument("--like", default="/mnt/project-files/oos/kc12-normal1-n60/data.json")
     a = ap.parse_args()
     out = Path(a.out); out.mkdir(parents=True, exist_ok=True)
-    names = training_split()[1] if a.valid else iband_sample(12)
+    names = (json.loads(Path(a.names).read_text()) if a.names
+             else training_split()[1] if a.valid else iband_sample(12))
     gri, gr = mean3(names, True), mean3(names, False)
     like = json.loads(Path(a.like).read_text())
     x = build(list(names), 12, 8, rot=True, k_c=12, chip=True)

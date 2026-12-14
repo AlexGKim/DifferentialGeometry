@@ -28,7 +28,24 @@ def build(d):
     nw = TD['Kq'] - 1 + TD['Kpsi'] + ne + (1 if TD['N_i'] > 0 else 0) + 3
     TD.update(Ke=Ke, n_w=nw, w0=np.asarray(d.get('w0', np.zeros(nw)), float).reshape(nw),
               L=np.asarray(d.get('L', np.eye(nw)), float).reshape(nw, nw), dt_cap=float(d.get('dt_cap', 10.0)))
+    TD.update(rough_lam=float(d.get('rough_lam', 0.0)), rough_ord=int(d.get('rough_ord', 1)),
+              d0_sd=float(d.get('d0_sd', 0.0)), lin_ext=int(d.get('lin_ext', 0)),
+              chart_rot=int(d.get('chart_rot', 0)), Rchart=np.asarray(d.get('Rchart', np.eye(3)), float))
+    TD['Grough'] = rough_gram(TD, TD['rough_ord']) if TD['rough_lam'] > 0 else np.zeros((TD['Kpsi'] - 1,) * 2)
     return TD
+
+
+def rough_gram(TD, order=1, n=40001):
+    """G with c' G c = int (d^order/du^order sum_k c_k Ptilde_k(u))^2 du over the turning basis's
+    whole u range (2026-12-14 roughness prior).  Gram of the order-th u-derivative of the shifted,
+    re-orthonormalised Legendre basis (Xu's columns), by finite differences on a fine grid."""
+    from dgsn_jax import legendre_row
+    u = np.linspace(TD['ulo'], TD['uhi'], n); du = u[1] - u[0]
+    B = (legendre_row(u, TD['Kpsi'], TD['ulo'], TD['uhi'])[:, 1:] - TD['P0']) @ TD['T']
+    for _ in range(order):
+        B = np.gradient(B, du, axis=0)
+    w = np.full(n, du); w[0] = w[-1] = du / 2
+    return (B * w[:, None]).T @ B
 
 
 def wslices(TD):
@@ -96,6 +113,16 @@ def forward(TD, p, flat_eval=None):
         gx = Cx[q] + (jc * jnp.cos(ps)).sum(1) * sw
         gy = Cy[q] + (jc * jnp.sin(ps)).sum(1) * sw
         gz = jnp.zeros_like(gx)
+    if TD.get('lin_ext', 0):   # straight continuation past the turning range (2026-12-14): epochs at s outside
+        # [smin, smax] sit on the end tangent, C(s_hat) + (s - s_hat) T(s_hat), instead of all on the end point
+        ue = jnp.arcsinh(s_hat / TD['delta']); rr = s - s_hat
+        pe = offp + leg_series(ue, Td, TD['ulo'], TD['uhi'])
+        te = offt + leg_series(ue, Te, TD['ulo'], TD['uhi']) if TD['n_band'] == 3 else 0.0 * pe
+        gx = gx + rr * jnp.cos(te) * jnp.cos(pe); gy = gy + rr * jnp.cos(te) * jnp.sin(pe); gz = gz + rr * jnp.sin(te)
+    if TD['n_band'] == 3 and TD.get('chart_rot', 0):   # chart frame -> (g, r, i) (2026-12-14): pole off the curve
+        Rc = TD['Rchart']
+        gx, gy, gz = (Rc[0, 0] * gx + Rc[0, 1] * gy + Rc[0, 2] * gz, Rc[1, 0] * gx + Rc[1, 1] * gy + Rc[1, 2] * gz,
+                      Rc[2, 0] * gx + Rc[2, 1] * gy + Rc[2, 2] * gz)
     band = TD['band']
     mag = jnp.where(band == 1, gx + p['m_peak'][i],
                     jnp.where(band == 2, gy + p['m_peak'][i] - p['colr'][i],
@@ -145,6 +172,17 @@ def make_logp(TD):
             ll = -0.5 * (r2 + jnp.log(V))
         return jnp.exp(lw) * ll
 
+    Gr = jnp.asarray(TD['Grough']); lam = TD['rough_lam']
+
+    def rough_prior(p):
+        """-lam/2 [d' G d + e' G e]: roughness of Psi_0 and Theta_0 in u, constants excluded."""
+        if lam <= 0:
+            return 0.0
+        d = p['d_til'][1:]; r = d @ Gr @ d
+        if TD['n_band'] == 3 and TD['Ke'] > 1:
+            e = jnp.concatenate([p['e_til'][1:], jnp.zeros(TD['Kpsi'] - TD['Ke'])]); r = r + e @ Gr @ e
+        return -0.5 * lam * r
+
     def logp(th):
         p, lj = constrain(th)
         lp = lj
@@ -154,6 +192,9 @@ def make_logp(TD):
         lp += -0.5 * (jnp.sum(p['x_s'] ** 2) + jnp.sum(p['c_dev'] ** 2))   # weak priors, rot_mean3.stan
         if Ni > 1: lp += -0.5 * jnp.sum(p['ci_dev'] ** 2)
         lp += -0.5 * jnp.sum(p['z_zp'] ** 2) - 0.5 * jnp.sum(p['z_off'] ** 2)
+        lp += rough_prior(p)
+        if TD['d0_sd'] > 0:   # anchor at g max: psi(0) = -pi/2 + d0 held near -pi/2 (2026-12-14)
+            lp += -0.5 * (p['d_til'][0] / TD['d0_sd']) ** 2
         oob = ((jnp.abs(p['c_bar']) > 5)
                | (p['b_0'] < -20 * sq) | (p['b_0'] > 10 * sq) | jnp.any(jnp.abs(p['delta_t']) > TD['dt_cap']))
         if Ni > 0: oob = oob | (jnp.abs(p['ci_bar'][0]) > 5)
