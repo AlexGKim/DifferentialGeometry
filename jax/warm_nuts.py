@@ -11,6 +11,7 @@ ap.add_argument('--data', required=True); ap.add_argument('--init', required=Tru
 ap.add_argument('--warmup', type=int, default=300); ap.add_argument('--draws', type=int, default=600)
 ap.add_argument('--max-depth', type=int, default=12); ap.add_argument('--seed', type=int, default=1)
 ap.add_argument('--out', required=True); ap.add_argument('--model', default='xgq', choices=['xgq', 'xgq1n', 'mean3']); ap.add_argument('--delta', type=float, default=0.8); ap.add_argument('--modejump', default=None); ap.add_argument('--jumpall', default=None); ap.add_argument('--jump-every', type=int, default=2); ap.add_argument('--adapt-from', default=None); ap.add_argument('--tag', default=''); ap.add_argument('--metric-from', default=None); ap.add_argument('--stepsize', type=float, default=1e-3); ap.add_argument('--map-iters', type=int, default=0)
+ap.add_argument('--map-ident', type=int, default=0, help='mean3: run the L-BFGS pre-phase in the unwhitened shared coordinates (2026-12-14)')
 ap.add_argument('--screen', type=int, default=0, help='mean3: per-object start screen (jax/obj_screen.py) before and after L-BFGS')
 A = ap.parse_args(); os.makedirs(A.out, exist_ok=True)
 if A.model == 'mean3':   # stan/rot_mean3.stan, every object on one mean curve in g/r or g/r/i: jax/check_mean3.py
@@ -36,11 +37,18 @@ if A.screen and PREV is None:   # per-object start screen (2026-12-14): traps fr
     x, _ = screen(TD, logp, constrain, unconstrain, x, log=lambda m: print(m, flush=True))
 if A.map_iters and PREV is None:   # L-BFGS toward the mode before warmup (2026-12-12): SALT2 starts sit 4-9 sigma off
     from scipy.optimize import minimize
-    nvg = jax.jit(jax.value_and_grad(lambda t: -logp(t)))
-    r = minimize(lambda t: tuple(np.asarray(v, float) for v in nvg(jnp.asarray(t))), np.asarray(x), jac=True,
+    if A.map_ident:   # whitened coordinates fit one region; L-BFGS stalls in them elsewhere (2026-12-14)
+        nw = TD['n_w']; L_ = jnp.asarray(TD['L']); w0_ = jnp.asarray(TD['w0'])
+        to_w = lambda t: jnp.concatenate([jax.scipy.linalg.solve_triangular(L_, t[:nw] - w0_, lower=True), t[nw:]])
+        from_w = lambda x: jnp.concatenate([w0_ + L_ @ x[:nw], x[nw:]])
+        nvg = jax.jit(jax.value_and_grad(lambda t: -logp(to_w(t)))); x0 = np.asarray(from_w(x))
+    else:
+        to_w = lambda t: t
+        nvg = jax.jit(jax.value_and_grad(lambda t: -logp(t))); x0 = np.asarray(x)
+    r = minimize(lambda t: tuple(np.asarray(v, float) for v in nvg(jnp.asarray(t))), x0, jac=True,
                  method='L-BFGS-B', options=dict(maxiter=A.map_iters))
-    print(f'L-BFGS {r.nit} it: lp {-float(nvg(jnp.asarray(x))[0]):.1f} -> {-r.fun:.1f} ({r.message})', flush=True)
-    x = jnp.asarray(r.x)
+    print(f'L-BFGS {r.nit} it: lp {-float(nvg(jnp.asarray(x0))[0]):.1f} -> {-r.fun:.1f} ({r.message})', flush=True)
+    x = jnp.asarray(to_w(jnp.asarray(r.x)))
     if A.screen:
         x, _ = screen(TD, logp, constrain, unconstrain, x, log=lambda m: print(m, flush=True))
 MF = A.metric_from or (A.adapt_from if not A.warmup else None)
