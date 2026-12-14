@@ -76,6 +76,8 @@ data {
   int<lower=0, upper=1> lin_ext;   // 1: straight continuation past [smin, smax] (2026-12-14)
   int<lower=0, upper=1> chart_rot; // 1: tangent (cos th cos psi, cos th sin psi, sin th) is in the chart frame Rchart' (g, r, i)
   matrix[3, 3] Rchart;             // orthonormal; its third column is the chart's pole in (g, r, i)
+  real<lower=0> mpk_sd;            // > 0: m_peak ~ normal(m_bright, mpk_sd) (2026-12-14)
+  vector[N_sn] m_bright;           // brightest good g epoch, S/N > 5 (NaN replaced by the median upstream)
 }
 transformed data {
 #include dgsn_grid_tdata.stan
@@ -141,6 +143,10 @@ model {
   // no taper the box protected nothing, and g/r/i's mean offset settles near
   // -2.7 d, where the box (a wall after whitening) made the divergences.
   mu_delta ~ normal(0, d_sd);
+  // m_peak near the brightest good g epoch (2026-12-14): weak (1 mag), but it
+  // closes the plateau where an object 'gives up' (m_peak -> 27, model flux ~ 0,
+  // every epoch an outlier), which trapped a 73-SN chain.
+  if (mpk_sd > 0) m_peak ~ normal(m_bright, mpk_sd);
   x_s ~ normal(0, 1);
   c_dev ~ normal(0, 1);
   if (N_i > 1) ci_dev ~ normal(0, 1);

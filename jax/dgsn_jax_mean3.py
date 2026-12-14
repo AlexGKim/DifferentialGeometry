@@ -30,7 +30,11 @@ def build(d):
               L=np.asarray(d.get('L', np.eye(nw)), float).reshape(nw, nw), dt_cap=float(d.get('dt_cap', 10.0)))
     TD.update(rough_lam=float(d.get('rough_lam', 0.0)), rough_ord=int(d.get('rough_ord', 1)),
               d0_sd=float(d.get('d0_sd', 0.0)), lin_ext=int(d.get('lin_ext', 0)),
-              chart_rot=int(d.get('chart_rot', 0)), Rchart=np.asarray(d.get('Rchart', np.eye(3)), float))
+              chart_rot=int(d.get('chart_rot', 0)), Rchart=np.asarray(d.get('Rchart', np.eye(3)), float),
+              mpk_sd=float(d.get('mpk_sd', 0.0)))
+    if TD['mpk_sd'] > 0:
+        mb = np.asarray(d['m_bright'], float)
+        TD['m_bright'] = np.where(np.isfinite(mb), mb, np.nanmedian(mb))
     TD['Grough'] = rough_gram(TD, TD['rough_ord']) if TD['rough_lam'] > 0 else np.zeros((TD['Kpsi'] - 1,) * 2)
     return TD
 
@@ -193,6 +197,8 @@ def make_logp(TD):
         if Ni > 1: lp += -0.5 * jnp.sum(p['ci_dev'] ** 2)
         lp += -0.5 * jnp.sum(p['z_zp'] ** 2) - 0.5 * jnp.sum(p['z_off'] ** 2)
         lp += rough_prior(p)
+        if TD['mpk_sd'] > 0:  # m_peak ~ N(m_bright, mpk_sd): no 'gave up' plateau at m_peak -> 30 (2026-12-14)
+            lp += -0.5 * jnp.sum(((p['m_peak'] - TDj['m_bright']) / TD['mpk_sd']) ** 2)
         if TD['d0_sd'] > 0:   # anchor at g max: psi(0) = -pi/2 + d0 held near -pi/2 (2026-12-14)
             lp += -0.5 * (p['d_til'][0] / TD['d0_sd']) ** 2
         oob = ((jnp.abs(p['c_bar']) > 5)
