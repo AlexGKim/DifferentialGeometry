@@ -209,6 +209,7 @@ def make_logp(TD):
     def per_object_ll(th):
         p, _ = constrain(th)
         return jax.ops.segment_sum(loglike_terms(p), TDj['sn_id'], num_segments=Ns)
+    logp.loglike_terms = loglike_terms   # jax/obj_screen.py rebuilds per-object scores from constrained values
     return logp, constrain, dim, per_object_ll
 
 
