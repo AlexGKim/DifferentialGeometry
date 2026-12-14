@@ -1109,6 +1109,127 @@ functions {
     return out;
   }
 
+  // ---- Pole-free tangent: rotation-minimising (Bishop) frame (2026-12-14) ----
+  // jax/bishop.py is the mirror.  Frame F = [T, N1, N2] from g maximum (u = 0),
+  // T0 at the anchor angles (psi0 = -pi/2 + d0, th0 = e0), N1 = unit(e_i x T0),
+  // N2 = T0 x N1; F' = F A(u) with T' = k1 N1 + k2 N2, N1' = -k1 T, N2' = -k2 T,
+  // k1 = d/du (Td . P(u)), k2 = d/du (Te . P(u)) on the anchored series.
+  // Uniform grid of 2 nb steps on [ulo, uhi] = [-uhi, uhi], fourth-order Magnus,
+  // corrected trapezoid for C, cubic Hermite at the epochs.
+
+  vector cross3(vector a, vector b) {
+    return [a[2] * b[3] - a[3] * b[2], a[3] * b[1] - a[1] * b[3], a[1] * b[2] - a[2] * b[1]]';
+  }
+
+  matrix skew_exp(vector w) {
+    real t2 = dot_self(w);
+    real a;
+    real b;
+    matrix[3, 3] K = [[0, -w[3], w[2]], [w[3], 0, -w[1]], [-w[2], w[1], 0]];
+    if (t2 < 1e-12) {
+      a = 1 - t2 / 6;
+      b = 0.5 - t2 / 24;
+    } else {
+      real t = sqrt(t2);
+      a = sin(t) / t;
+      b = (1 - cos(t)) / t2;
+    }
+    return diag_matrix(rep_vector(1, 3)) + a * K + b * (K * K);
+  }
+
+  // (k1, k2) at u: derivative rows of degrees 1..n
+  vector bishop_kappa(real u, vector Td, vector Te, real ulo, real uhi) {
+    int n = rows(Td);
+    row_vector[n + 1] D = legendre_deriv_row(u, n + 1, ulo, uhi);
+    return [D[2:(n + 1)] * Td, D[2:(n + 1)] * Te]';
+  }
+
+  // Node table, (2 nb + 1) x 6: C (columns 1-3) and f = dC/du (4-6) at u_j = h (j - nb - 1).
+  matrix bishop_table(vector Td, vector Te, real d0, real e0, real ulo, real uhi,
+                      real delta, int nb) {
+    real h = uhi / nb;
+    real G1 = 0.5 - sqrt(3) / 6;
+    real G2 = 0.5 + sqrt(3) / 6;
+    int NN = 2 * nb + 1;
+    array[NN] matrix[3, 3] F;
+    matrix[NN, 6] out;
+    real ps0 = -pi() / 2 + d0;
+    vector[3] T0 = [cos(e0) * cos(ps0), cos(e0) * sin(ps0), sin(e0)]';
+    vector[3] N1 = [-T0[2], T0[1], 0]';
+    N1 = N1 / sqrt(dot_self(N1));
+    {
+      vector[3] N2 = cross3(T0, N1);
+      F[nb + 1] = append_col(append_col(T0, N1), N2);
+    }
+    for (side in 1:2) {
+      real sg = side == 1 ? 1.0 : -1.0;
+      real hh = sg * h;
+      for (j in 0:(nb - 1)) {
+        vector[2] ka = bishop_kappa(sg * h * (j + G1), Td, Te, ulo, uhi);
+        vector[2] kb = bishop_kappa(sg * h * (j + G2), Td, Te, ulo, uhi);
+        vector[3] a1 = [0, -ka[2], ka[1]]';
+        vector[3] a2 = [0, -kb[2], kb[1]]';
+        vector[3] Om = hh / 2 * (a1 + a2) + (sqrt(3) / 12) * square(hh) * cross3(a1, a2);
+        if (side == 1)
+          F[nb + 2 + j] = F[nb + 1 + j] * skew_exp(Om);
+        else
+          F[nb - j] = F[nb + 1 - j] * skew_exp(Om);
+      }
+    }
+    {
+      matrix[NN, 3] fv;
+      matrix[NN, 3] fp;
+      for (j in 1:NN) {
+        real u = h * (j - nb - 1);
+        vector[2] k = bishop_kappa(u, Td, Te, ulo, uhi);
+        vector[3] Tj = F[j][:, 1];
+        vector[3] Tp = k[1] * F[j][:, 2] + k[2] * F[j][:, 3];
+        fv[j] = (Tj * delta * cosh(u))';
+        fp[j] = (Tp * delta * cosh(u) + Tj * delta * sinh(u))';
+      }
+      out[nb + 1, 1:3] = rep_row_vector(0, 3);
+      for (j in (nb + 1):(NN - 1))
+        out[j + 1, 1:3] = out[j, 1:3] + h / 2 * (fv[j] + fv[j + 1]) + square(h) / 12 * (fp[j] - fp[j + 1]);
+      for (i in 1:nb) {
+        int j = nb + 1 - i;
+        out[j, 1:3] = out[j + 1, 1:3] - (h / 2 * (fv[j] + fv[j + 1]) + square(h) / 12 * (fp[j] - fp[j + 1]));
+      }
+      out[:, 4:6] = fv;
+    }
+    return out;
+  }
+
+  // C at arclengths s (inside [smin, smax]), N x 3; and with deriv = 1 the unit tangent.
+  matrix bishop_at(vector s, matrix BT, real ulo, real uhi, real delta, int nb, int deriv) {
+    int N = rows(s);
+    real h = uhi / nb;
+    matrix[N, 3] g;
+    for (n in 1:N) {
+      real ue = u_of_s(s[n], delta);
+      // step i: node u_i = h (i - nb - 1) <= ue < u_{i+1}, by bisection (ue is a parameter)
+      int lo = 1;
+      int hi = 2 * nb;
+      while (lo < hi) {
+        int mid = (lo + hi + 1) %/% 2;
+        if (h * (mid - nb - 1) <= ue) lo = mid; else hi = mid - 1;
+      }
+      int i = lo;
+      {
+        real t = (ue - h * (i - nb - 1)) / h;
+        if (deriv == 0) {
+          g[n] = (2 * t ^ 3 - 3 * t ^ 2 + 1) * BT[i, 1:3] + (t ^ 3 - 2 * t ^ 2 + t) * h * BT[i, 4:6]
+                 + (-2 * t ^ 3 + 3 * t ^ 2) * BT[i + 1, 1:3] + (t ^ 3 - t ^ 2) * h * BT[i + 1, 4:6];
+        } else {
+          real d00 = 6 * t ^ 2 - 6 * t;
+          row_vector[3] v = d00 * BT[i, 1:3] / h + (3 * t ^ 2 - 4 * t + 1) * BT[i, 4:6]
+                            - d00 * BT[i + 1, 1:3] / h + (3 * t ^ 2 - 2 * t) * BT[i + 1, 4:6];
+          g[n] = v / sqrt(dot_self(v));
+        }
+      }
+    }
+    return g;
+  }
+
   // arclength_fast with the prefix table Cv passed in (the mean traversal is
   // global) and x_s already carrying the anchor, x_s_a = x_s - anchor . b.
   vector arclength_mean(vector p, real x_s_a, vector Cv, vector b,
@@ -1150,7 +1271,8 @@ functions {
                    real vlo, real vhi, real delta_p, vector edges_v,
                    real ulo, real uhi, real delta, vector edges_u,
                    vector xg, vector wg, row_vector P0, matrix T,
-                   real mix_eps, real mix_k, int lin_ext, int chart_rot, matrix Rchart) {
+                   real mix_eps, real mix_k, int lin_ext, int chart_rot, matrix Rchart,
+                   int bishop, int bish_n, matrix BT) {
     real total = 0;
     for (n in sn) {
       int lo = start[n];
@@ -1170,11 +1292,17 @@ functions {
       for (i in 1:Nn)
         s_hat[i] = smin + (smax - smin) * clamp01((s[i] - smin) / (smax - smin), eps_s);
       {
-        matrix[Nn, 3] g = curve3_at(s_hat, C3, d, d0, e, e0, ulo, uhi, delta, edges_u,
-                                    xg, wg, P0, T);
-        if (lin_ext == 1)
-          g = curve3_ext(s, s_hat, g, d, d0, e, e0, ulo, uhi, delta, P0, T);
-        if (chart_rot == 1)   // chart frame -> (g, r, i): the (psi, th) pole off the curve (2026-12-14)
+        matrix[Nn, 3] g;
+        if (bishop == 1) {   // pole-free frame (2026-12-14)
+          g = bishop_at(s_hat, BT, ulo, uhi, delta, bish_n, 0);
+          if (lin_ext == 1)
+            g += diag_pre_multiply(s - s_hat, bishop_at(s_hat, BT, ulo, uhi, delta, bish_n, 1));
+        } else {
+          g = curve3_at(s_hat, C3, d, d0, e, e0, ulo, uhi, delta, edges_u, xg, wg, P0, T);
+          if (lin_ext == 1)
+            g = curve3_ext(s, s_hat, g, d, d0, e, e0, ulo, uhi, delta, P0, T);
+        }
+        if (chart_rot == 1 && bishop == 0)   // chart frame -> (g, r, i): the (psi, th) pole off the curve (2026-12-14)
           g = g * Rchart';
         for (i in 1:Nn) {
           int bd = band[lo + i - 1];

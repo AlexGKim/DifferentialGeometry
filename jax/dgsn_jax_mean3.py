@@ -31,7 +31,7 @@ def build(d):
     TD.update(rough_lam=float(d.get('rough_lam', 0.0)), rough_ord=int(d.get('rough_ord', 1)),
               d0_sd=float(d.get('d0_sd', 0.0)), lin_ext=int(d.get('lin_ext', 0)),
               chart_rot=int(d.get('chart_rot', 0)), Rchart=np.asarray(d.get('Rchart', np.eye(3)), float),
-              mpk_sd=float(d.get('mpk_sd', 0.0)))
+              mpk_sd=float(d.get('mpk_sd', 0.0)), bishop=int(d.get('bishop', 0)), bish_n=int(d.get('bish_n', 400)))
     if TD['mpk_sd'] > 0:
         mb = np.asarray(d['m_bright'], float)
         TD['m_bright'] = np.where(np.isfinite(mb), mb, np.nanmedian(mb))
@@ -89,7 +89,9 @@ def forward(TD, p, flat_eval=None):
     else:
         e0, e = 0.0, jnp.zeros(TD['Kpsi'] - 1)
     Cv = prefix(jnp.exp(TD['Xv'] @ b) * TD['jacw_v'], TD['m'], TD['J'])
-    Cx, Cy, Cz = curve3_prefix(TD, d, d0, e, e0)
+    BISH = TD['n_band'] == 3 and TD.get('bishop', 0)
+    if not BISH:
+        Cx, Cy, Cz = curve3_prefix(TD, d, d0, e, e0)
     x_s_a = p['x_s_tot'] - TD['anchor'] @ b
     i = TD['sn_id']
     pmin, pmax = TD['pmin'], TD['pmax']
@@ -103,6 +105,18 @@ def forward(TD, p, flat_eval=None):
     smin, smax = TD['smin'], TD['smax']
     s_hat = smin + (smax - smin) * clamp01((s - smin) / (smax - smin), TD['eps_s'])
     Td, Te = TD['T'] @ d, TD['T'] @ e
+    if BISH:   # pole-free frame (jax/bishop.py, 2026-12-14): no angles, no chart
+        import bishop
+        tab = bishop.curve(TD, Td, Te, d0, e0)
+        G = bishop.at(TD, tab, s_hat); gx, gy, gz = G[:, 0], G[:, 1], G[:, 2]
+        if TD.get('lin_ext', 0):
+            Te_ = bishop.tangent_at(TD, tab, s_hat); rr = s - s_hat
+            gx, gy, gz = gx + rr * Te_[:, 0], gy + rr * Te_[:, 1], gz + rr * Te_[:, 2]
+        band = TD['band']
+        mag = jnp.where(band == 1, gx + p['m_peak'][i],
+                        jnp.where(band == 2, gy + p['m_peak'][i] - p['colr'][i],
+                                  gz + p['m_peak'][i] - p['colr'][i] - p['cri'][i]))
+        return mag, lw, s, p_hat
     offp = -jnp.pi / 2 + d0 - TD['P0'] @ Td; offt = e0 - TD['P0'] @ Te
     u = jnp.arcsinh(s_hat / TD['delta']); q = panel(u, TD['eu']); eu0 = TD['eu'][q]
     hw = 0.5 * (u - eu0); Un = 0.5 * (u + eu0)[:, None] + hw[:, None] * xg

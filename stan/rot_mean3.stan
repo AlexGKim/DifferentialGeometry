@@ -78,6 +78,8 @@ data {
   matrix[3, 3] Rchart;             // orthonormal; its third column is the chart's pole in (g, r, i)
   real<lower=0> mpk_sd;            // > 0: m_peak ~ normal(m_bright, mpk_sd) (2026-12-14)
   vector[N_sn] m_bright;           // brightest good g epoch, S/N > 5 (NaN replaced by the median upstream)
+  int<lower=0, upper=1> bishop;    // 1: pole-free tangent, rotation-minimising frame (2026-12-14); g/r/i only
+  int<lower=1> bish_n;             // Bishop grid: 2 bish_n steps over [ulo, uhi]
 }
 transformed data {
 #include dgsn_grid_tdata.stan
@@ -160,7 +162,12 @@ model {
     real e0 = n_e > 0 ? e_til[1] : 0;
     if (n_e > 1) e[1:(n_e - 1)] = e_til[2:n_e];
     vector[2 * m + 1] Cv = prefix_from_zero(exp(Xv_nodes * b_til) .* jacw_v, m, J);
-    matrix[2 * m + 1, 3] C3 = curve3_prefix(d, d0, e, e0, Xu_nodes, jacw_u, m, J);
+    int use_b = (bishop == 1 && n_band == 3) ? 1 : 0;
+    matrix[2 * m + 1, 3] C3 = use_b == 1 ? rep_matrix(0, 2 * m + 1, 3)
+                                         : curve3_prefix(d, d0, e, e0, Xu_nodes, jacw_u, m, J);
+    matrix[use_b == 1 ? 2 * bish_n + 1 : 1, 6] BT;
+    if (use_b == 1) BT = bishop_table(T * d, T * e, d0, e0, ulo, uhi, delta, bish_n);
+    else BT = rep_matrix(0, 1, 6);
     vector[N_sn] x_s_a = x_s_tot - anchor_v * b_til;
     vector[N] g_scale = rep_vector(1, N);
     vector[N] g_add = rep_vector(0, N);
@@ -176,6 +183,7 @@ model {
                          Cv, b_til, C3, d, d0, e, e0,
                          pmin, pmax, smin, smax, eps, eps_t, eps_s, zp,
                          vlo, vhi, delta_p, edges_v, ulo, uhi, delta, edges_u,
-                         xg, wg, P0, T, mix_eps, mix_k, lin_ext, chart_rot, Rchart);
+                         xg, wg, P0, T, mix_eps, mix_k, lin_ext, chart_rot, Rchart,
+                         use_b, bish_n, BT);
   }
 }
