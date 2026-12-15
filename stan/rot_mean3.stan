@@ -80,6 +80,7 @@ data {
   vector[N_sn] m_bright;           // brightest good g epoch, S/N > 5 (NaN replaced by the median upstream)
   int<lower=0, upper=1> bishop;    // 1: pole-free tangent, rotation-minimising frame (2026-12-14); g/r/i only
   int<lower=1> bish_n;             // Bishop grid: 2 bish_n steps over [ulo, uhi]
+  real<lower=0> d0_sd;             // > 0: d0 ~ normal(0, d0_sd), the anchor held at g maximum (2026-12-15)
 }
 transformed data {
 #include dgsn_grid_tdata.stan
@@ -149,6 +150,7 @@ model {
   // closes the plateau where an object 'gives up' (m_peak -> 27, model flux ~ 0,
   // every epoch an outlier), which trapped a 73-SN chain.
   if (mpk_sd > 0) m_peak ~ normal(m_bright, mpk_sd);
+  if (d0_sd > 0) d_til[1] ~ normal(0, d0_sd);
   x_s ~ normal(0, 1);
   c_dev ~ normal(0, 1);
   if (N_i > 1) ci_dev ~ normal(0, 1);
