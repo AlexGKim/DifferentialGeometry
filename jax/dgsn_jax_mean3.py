@@ -32,7 +32,8 @@ def build(d):
               d0_sd=float(d.get('d0_sd', 0.0)), lin_ext=int(d.get('lin_ext', 0)),
               chart_rot=int(d.get('chart_rot', 0)), Rchart=np.asarray(d.get('Rchart', np.eye(3)), float),
               mpk_sd=float(d.get('mpk_sd', 0.0)), bishop=int(d.get('bishop', 0)), bish_n=int(d.get('bish_n', 400)),
-              tvec=int(d.get('tvec', 0)), tvec_a=float(d.get('tvec_a', d['delta'])))
+              tvec=int(d.get('tvec', 0)), tvec_a=float(d.get('tvec_a', d['delta'])),
+              mu0=int(d.get('mu0', 0)))
     eu = TD['eu']; h = 0.5 * np.diff(eu); c = 0.5 * (eu[1:] + eu[:-1])
     TD['un'] = (c[:, None] + h[:, None] * TD['xg']).ravel()      # turning-basis quadrature nodes in u
     if TD['mpk_sd'] > 0:
@@ -205,7 +206,9 @@ def make_logp(TD):
         if Ni > 0: out['ci_dev'] = stz(P['ci_dev'])
         out['sigma_b'] = jnp.exp(P['sigma_b']); lj += P['sigma_b'].sum()
         for k in ('c_dev', 'x_s', 'd_dev'): out[k] = stz(P[k])
-        out['delta_t'] = out['mu_delta'] + out['d_dev']
+        # mu0 = 1 (2026-12-15): time origin at the sample-mean catalogue t0, mean delta_t = 0 exactly
+        # (d_dev sums to zero); mu_delta is then decoupled and only samples its N(0, d_sd) prior
+        out['delta_t'] = (0.0 if TD.get('mu0', 0) else out['mu_delta']) + out['d_dev']
         out['x_s_tot'] = out['x_s'] + out['b_0'] / sq
         out['colr'] = out['c_bar'] + out['c_dev']
         out['cri'] = (jnp.where(has_i, out['ci_bar'][0] + out['ci_dev'][ii], 0.0) if Ni > 0 else jnp.zeros(Ns))
