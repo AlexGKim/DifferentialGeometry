@@ -1109,6 +1109,71 @@ functions {
     return out;
   }
 
+  // ---- Pole-free tangent with g maximum at s = 0 by construction (2026-12-15) ----
+  // T = v / |v|, v = (s / sqrt(s^2 + a^2), P(u), Q(u)), s = delta sinh u,
+  // P = d0 + anchored series in d, Q = e0 + anchored series in e.  The g
+  // component has the sign of s, so the g magnitude has exactly one turning
+  // point, a maximum, at s = 0.  No angles, so no pole; singular only at v = 0
+  // (s = 0 and P(0) = Q(0) = 0).  jax/dgsn_jax_mean3.py tvec_T is the mirror.
+  matrix tvec_T(vector u, vector P, vector Q, real delta, real a) {
+    int N = rows(u);
+    matrix[N, 3] T;
+    vector[N] s = delta * sinh(u);
+    vector[N] vg = s ./ sqrt(square(s) + square(a));
+    vector[N] nr = sqrt(square(vg) + square(P) + square(Q));
+    T[:, 1] = vg ./ nr;
+    T[:, 2] = P ./ nr;
+    T[:, 3] = Q ./ nr;
+    return T;
+  }
+
+  matrix curve3v_prefix(vector d, real d0, vector e, real e0, matrix Xu_nodes,
+                        vector u_nodes, vector jacw_u, int m, int J, real delta, real a) {
+    matrix[rows(Xu_nodes), 3] Tn = tvec_T(u_nodes, d0 + Xu_nodes * d, e0 + Xu_nodes * e, delta, a);
+    matrix[2 * m + 1, 3] C;
+    for (k in 1:3) C[:, k] = prefix_from_zero(Tn[:, k] .* jacw_u, m, J);
+    return C;
+  }
+
+  matrix curve3v_at(vector s, vector s_hat, matrix C3, vector d, real d0, vector e, real e0,
+                    real ulo, real uhi, real delta, vector edges_u, vector xg, vector wg,
+                    row_vector P0, matrix T, int lin_ext, real a) {
+    int N = rows(s_hat);
+    int J = rows(xg);
+    matrix[N, 3] g;
+    vector[rows(d)] Td = T * d;
+    vector[rows(e)] Te = T * e;
+    real offp = d0 - P0 * Td;
+    real offt = e0 - P0 * Te;
+    vector[N] u;
+    vector[N] e0u;
+    array[N] int q;
+    for (i in 1:N) {
+      u[i] = u_of_s(s_hat[i], delta);
+      q[i] = panel_of(u[i], edges_u);
+      e0u[i] = edges_u[q[i]];
+    }
+    {
+      row_vector[N] hw = 0.5 * (u - e0u)';
+      matrix[J, N] Un = rep_matrix(0.5 * (u + e0u)', J) + xg * hw;
+      vector[J * N] uf = to_vector(Un);
+      matrix[J * N, 3] Tq = tvec_T(uf, offp + legendre_series(uf, Td, ulo, uhi),
+                                   offt + legendre_series(uf, Te, ulo, uhi), delta, a);
+      vector[J * N] jc = cosh(uf);
+      row_vector[N] sw = hw * delta;
+      for (k in 1:3) {
+        matrix[J, N] X = to_matrix(jc .* Tq[:, k], J, N);
+        g[:, k] = C3[q, k] + ((wg' * X) .* sw)';
+      }
+    }
+    if (lin_ext == 1) {
+      matrix[N, 3] Te3 = tvec_T(u, offp + legendre_series(u, Td, ulo, uhi),
+                                offt + legendre_series(u, Te, ulo, uhi), delta, a);
+      g += diag_pre_multiply(s - s_hat, Te3);
+    }
+    return g;
+  }
+
   // ---- Pole-free tangent: rotation-minimising (Bishop) frame (2026-12-14) ----
   // jax/bishop.py is the mirror.  Frame F = [T, N1, N2] from g maximum (u = 0),
   // T0 at the anchor angles (psi0 = -pi/2 + d0, th0 = e0), N1 = unit(e_i x T0),
@@ -1272,7 +1337,7 @@ functions {
                    real ulo, real uhi, real delta, vector edges_u,
                    vector xg, vector wg, row_vector P0, matrix T,
                    real mix_eps, real mix_k, int lin_ext, int chart_rot, matrix Rchart,
-                   int bishop, int bish_n, matrix BT) {
+                   int bishop, int bish_n, matrix BT, int tvec, real tvec_a) {
     real total = 0;
     for (n in sn) {
       int lo = start[n];
@@ -1293,7 +1358,9 @@ functions {
         s_hat[i] = smin + (smax - smin) * clamp01((s[i] - smin) / (smax - smin), eps_s);
       {
         matrix[Nn, 3] g;
-        if (bishop == 1) {   // pole-free frame (2026-12-14)
+        if (tvec == 1) {     // pole-free tangent, g max at s = 0 (2026-12-15)
+          g = curve3v_at(s, s_hat, C3, d, d0, e, e0, ulo, uhi, delta, edges_u, xg, wg, P0, T, lin_ext, tvec_a);
+        } else if (bishop == 1) {   // pole-free frame (2026-12-14)
           g = bishop_at(s_hat, BT, ulo, uhi, delta, bish_n, 0);
           if (lin_ext == 1)
             g += diag_pre_multiply(s - s_hat, bishop_at(s_hat, BT, ulo, uhi, delta, bish_n, 1));
@@ -1302,7 +1369,7 @@ functions {
           if (lin_ext == 1)
             g = curve3_ext(s, s_hat, g, d, d0, e, e0, ulo, uhi, delta, P0, T);
         }
-        if (chart_rot == 1 && bishop == 0)   // chart frame -> (g, r, i): the (psi, th) pole off the curve (2026-12-14)
+        if (chart_rot == 1 && bishop == 0 && tvec == 0)   // chart frame -> (g, r, i): the (psi, th) pole off the curve (2026-12-14)
           g = g * Rchart';
         for (i in 1:Nn) {
           int bd = band[lo + i - 1];
