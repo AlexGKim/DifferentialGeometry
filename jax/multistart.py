@@ -11,11 +11,14 @@ below the best, and seed the chains from the survivors.
 
     # one start phase per process (they are independent), then select
     python jax/multistart.py run --data D --init inits8/init-3.json --out pool/start-3 [--map-iters 20000 --map-ident 1 --screen 1]
-    python jax/multistart.py select --pool pool --nkeep 4
+    python jax/multistart.py select --pool pool --nkeep 4 [--offset 4 --seed-dir run2/seeds]
     python jax/warm_nuts.py ... --start-x pool/seed-1.npy      # chain 1 skips its own start phase
 
 Chains are seeded from the survivors in turn, in init order (no repeats
-while there are at least nkeep).  At each end point a log mass
+while there are at least nkeep), from the offset-th on.  The start phase is
+deterministic: the same init and warm_nuts --seed reproduce an earlier run
+bit for bit (n73ms c1-c4 were n73bs's chains), so a run meant to be
+independent takes --offset past the starts already used, or new seeds.  At each end point a log mass
 lp + 0.5 log det((-H)^-1), with the diagonal of -H that warm_nuts computes
 for its metric, is logged as a diagnostic only: in the n60bw2 dry run it
 moved 3-4 nats between end points of one basin whose lp agreed to 0.1.
@@ -63,7 +66,7 @@ def start_phase(TD, logp, constrain, unconstrain, x, map_iters=0, map_ident=0, s
     return x
 
 
-def select(ends, drop=10.0, nkeep=4, log=print):
+def select(ends, drop=10.0, nkeep=4, offset=0, log=print):
     """ends: list of dicts with 'name', 'lp', 'logmass', in init order.  Drop any end point more than ``drop``
     nats below the best lp; seed chains from the survivors in turn, in init order, so no start repeats
     while there are at least nkeep survivors.  Log mass is logged as a diagnostic only (2026-12-15): within
@@ -73,7 +76,7 @@ def select(ends, drop=10.0, nkeep=4, log=print):
         log(f"start {e['name']}: lp {e['lp']:.2f} ({e['lp'] - best:+.2f} from best), log mass {e['logmass']:.2f} "
             f"(diagnostic) -> {'keep' if k else f'DROP (more than {drop:g} nats below the best)'}")
     surv = [e['name'] for e, k in zip(ends, keep) if k]
-    seeded = [surv[c % len(surv)] for c in range(nkeep)]
+    seeded = [surv[(offset + c) % len(surv)] for c in range(nkeep)]   # offset: skip starts an earlier run used
     if len(surv) < nkeep: log(f'only {len(surv)} survivors for {nkeep} chains: starts repeat')
     for c, n in enumerate(seeded, 1): log(f'chain {c} <- {n}')
     lm = np.array([e['logmass'] for e, k in zip(ends, keep) if k]); w = np.exp(lm - lm.max()); w /= w.sum()
@@ -88,6 +91,8 @@ def main():
     r.add_argument('--map-ident', type=int, default=1); r.add_argument('--screen', type=int, default=1)
     s = sub.add_parser('select'); s.add_argument('--pool', required=True); s.add_argument('--nkeep', type=int, default=4)
     s.add_argument('--drop', type=float, default=10.0)
+    s.add_argument('--offset', type=int, default=0, help='begin seeding at the offset-th survivor (starts an earlier run did not use)')
+    s.add_argument('--seed-dir', default=None, help='write seed-c.npy and select.json here (default the pool)')
     s.add_argument('--dry-run', type=int, default=0, help='log the decisions only; write no seed files')
     A = ap.parse_args()
     if A.cmd == 'run':
@@ -112,14 +117,15 @@ def main():
             f = os.path.join(A.pool, d, 'end.json')
             if os.path.exists(f): ends.append(dict(name=d, **json.load(open(f))))
         lines = []; lg = lambda m: (print(m, flush=True), lines.append(m))
-        lg(f'{len(ends)} start phases in {A.pool}; drop {A.drop:g} nats; nkeep {A.nkeep}')
-        surv, seeded = select(ends, A.drop, A.nkeep, log=lg)
+        lg(f'{len(ends)} start phases in {A.pool}; drop {A.drop:g} nats; nkeep {A.nkeep}; offset {A.offset}')
+        surv, seeded = select(ends, A.drop, A.nkeep, A.offset, log=lg)
+        sd = A.seed_dir or A.pool; os.makedirs(sd, exist_ok=True)
         tag = 'select-dryrun' if A.dry_run else 'select'
-        open(os.path.join(A.pool, f'{tag}.log'), 'w').write('\n'.join(lines) + '\n')
+        open(os.path.join(sd, f'{tag}.log'), 'w').write('\n'.join(lines) + '\n')
         if not A.dry_run:
             for c, n in enumerate(seeded, 1):
-                np.save(os.path.join(A.pool, f'seed-{c}.npy'), np.load(os.path.join(A.pool, n, 'x.npy')))
-            json.dump(dict(survivors=surv, seeded=seeded, ends=ends), open(os.path.join(A.pool, 'select.json'), 'w'), indent=1)
+                np.save(os.path.join(sd, f'seed-{c}.npy'), np.load(os.path.join(A.pool, n, 'x.npy')))
+            json.dump(dict(survivors=surv, seeded=seeded, ends=ends), open(os.path.join(sd, 'select.json'), 'w'), indent=1)
 
 
 if __name__ == '__main__':
