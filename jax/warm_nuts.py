@@ -12,6 +12,7 @@ ap.add_argument('--warmup', type=int, default=300); ap.add_argument('--draws', t
 ap.add_argument('--max-depth', type=int, default=12); ap.add_argument('--seed', type=int, default=1)
 ap.add_argument('--out', required=True); ap.add_argument('--model', default='xgq', choices=['xgq', 'xgq1n', 'mean3']); ap.add_argument('--delta', type=float, default=0.8); ap.add_argument('--modejump', default=None); ap.add_argument('--jumpall', default=None); ap.add_argument('--jump-every', type=int, default=2); ap.add_argument('--adapt-from', default=None); ap.add_argument('--tag', default=''); ap.add_argument('--metric-from', default=None); ap.add_argument('--stepsize', type=float, default=1e-3); ap.add_argument('--map-iters', type=int, default=0)
 ap.add_argument('--map-ident', type=int, default=0, help='mean3: run the L-BFGS pre-phase in the unwhitened shared coordinates (2026-12-14)')
+ap.add_argument('--freeze-metric', type=int, default=0, help='keep the start metric (1/diag(-H) at the start) through warmup; adapt the step size only')
 ap.add_argument('--screen', type=int, default=0, help='mean3: per-object start screen (jax/obj_screen.py) before and after L-BFGS')
 A = ap.parse_args(); os.makedirs(A.out, exist_ok=True)
 if A.model == 'mean3':   # stan/rot_mean3.stan, every object on one mean curve in g/r or g/r/i: jax/check_mean3.py
@@ -99,10 +100,12 @@ for it in range(A.warmup):
     acc, nl, dv = run(it, jnp.asarray(eps), imm)
     da = da_up(da, acc); eps = float(np.exp(da.log_step_size))
     if it >= ib and it < A.warmup - tb: win.append(np.asarray(st.position))
-    if it + 1 in ends:
+    if it + 1 in ends and not A.freeze_metric:
         W = np.array(win); n = len(W); v = W.var(0, ddof=1)
         imm = jnp.asarray((n / (n + 5.0)) * v + 1e-3 * (5.0 / (n + 5.0))); win = []
         da = da_init(eps)
+    elif it + 1 in ends:
+        win = []; da = da_init(eps)
     rows.append([it + 1, float(st.logdensity), acc, nl, dv, eps])
     if (it + 1) % 10 == 0:
         print(f'warm {it+1}: {time.time()-t0:.0f}s eps {eps:.4g} leap {nl} div {int(dv)}', flush=True)
