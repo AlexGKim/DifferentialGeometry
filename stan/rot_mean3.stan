@@ -83,6 +83,7 @@ data {
   real<lower=0> d0_sd;             // > 0: d0 ~ normal(0, d0_sd), the anchor held at g maximum (2026-12-15)
   int<lower=0, upper=1> tvec;      // 1: tangent v/|v|, v = (s/sqrt(s^2+a^2), P, Q): g max at s = 0, no pole (2026-12-15)
   real<lower=0> tvec_a;            // a in the g component of v
+  int<lower=0, upper=1> mu0;       // 1: mean delta_t = 0, time origin at the sample-mean catalogue t0 (2026-12-15)
 }
 transformed data {
 #include dgsn_grid_tdata.stan
@@ -127,7 +128,7 @@ transformed parameters {
   vector[n_ci] ci_bar = gw[(Kq + Kpsi + n_e + 1):(Kq + Kpsi + n_e + n_ci)];
   real b_0 = gw[Kq + Kpsi + n_e + n_ci + 1];
   real mu_delta = gw[Kq + Kpsi + n_e + n_ci + 2];
-  vector[N_sn] delta_t = mu_delta + d_dev;
+  vector[N_sn] delta_t = (mu0 == 1 ? 0 : mu_delta) + d_dev;
   vector[N_sn] x_s_tot = x_s + b_0 * inv_sqrt(vhi - vlo);
   vector[N_sn] colr = c_bar + c_dev;
   vector[N_sn] cri = rep_vector(0, N_sn);
