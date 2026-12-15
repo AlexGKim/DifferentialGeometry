@@ -14,6 +14,7 @@ ap.add_argument('--out', required=True); ap.add_argument('--model', default='xgq
 ap.add_argument('--map-ident', type=int, default=0, help='mean3: run the L-BFGS pre-phase in the unwhitened shared coordinates (2026-12-14)')
 ap.add_argument('--freeze-metric', type=int, default=0, help='keep the start metric (1/diag(-H) at the start) through warmup; adapt the step size only')
 ap.add_argument('--screen', type=int, default=0, help='mean3: per-object start screen (jax/obj_screen.py) before and after L-BFGS')
+ap.add_argument('--start-x', default=None, help='mean3: start from this unconstrained point (jax/multistart.py select seed-c.npy) and skip the start phase')
 A = ap.parse_args(); os.makedirs(A.out, exist_ok=True)
 if A.model == 'mean3':   # stan/rot_mean3.stan, every object on one mean curve in g/r or g/r/i: jax/check_mean3.py
     import dgsn_jax_mean3 as M3
@@ -33,25 +34,12 @@ if os.path.exists(f'{A.out}/draws.csv') and not A.warmup:      # resume after a 
     x = jnp.asarray(unconstrain(TD, p0)); A.seed += 1000 + len(PREV)
 else:
     x = jnp.asarray(unconstrain(TD, json.load(open(A.init))))
-if A.screen and PREV is None:   # per-object start screen (2026-12-14): traps from the start, not modes
-    from obj_screen import screen
-    x, _ = screen(TD, logp, constrain, unconstrain, x, log=lambda m: print(m, flush=True))
-if A.map_iters and PREV is None:   # L-BFGS toward the mode before warmup (2026-12-12): SALT2 starts sit 4-9 sigma off
-    from scipy.optimize import minimize
-    if A.map_ident:   # whitened coordinates fit one region; L-BFGS stalls in them elsewhere (2026-12-14)
-        nw = TD['n_w']; L_ = jnp.asarray(TD['L']); w0_ = jnp.asarray(TD['w0'])
-        to_w = lambda t: jnp.concatenate([jax.scipy.linalg.solve_triangular(L_, t[:nw] - w0_, lower=True), t[nw:]])
-        from_w = lambda x: jnp.concatenate([w0_ + L_ @ x[:nw], x[nw:]])
-        nvg = jax.jit(jax.value_and_grad(lambda t: -logp(to_w(t)))); x0 = np.asarray(from_w(x))
-    else:
-        to_w = lambda t: t
-        nvg = jax.jit(jax.value_and_grad(lambda t: -logp(t))); x0 = np.asarray(x)
-    r = minimize(lambda t: tuple(np.asarray(v, float) for v in nvg(jnp.asarray(t))), x0, jac=True,
-                 method='L-BFGS-B', options=dict(maxiter=A.map_iters))
-    print(f'L-BFGS {r.nit} it: lp {-float(nvg(jnp.asarray(x0))[0]):.1f} -> {-r.fun:.1f} ({r.message})', flush=True)
-    x = jnp.asarray(to_w(jnp.asarray(r.x)))
-    if A.screen:
-        x, _ = screen(TD, logp, constrain, unconstrain, x, log=lambda m: print(m, flush=True))
+from multistart import start_phase, diag_neg_hessian, inv_metric
+if A.start_x and PREV is None:   # multi-start (2026-12-15): the start phase ran in jax/multistart.py
+    x = jnp.asarray(np.load(A.start_x)); assert x.shape == (dim,), f'start has {x.shape[0]} entries, the model {dim}'
+    print(f'start from {A.start_x}: lp {float(logp(x)):.2f}', flush=True)
+elif PREV is None:   # per-object screen (2026-12-14), L-BFGS toward the mode (2026-12-12), screen: jax/multistart.py
+    x = start_phase(TD, logp, constrain, unconstrain, x, A.map_iters, A.map_ident, A.screen, log=lambda m: print(m, flush=True))
 MF = A.metric_from or (A.adapt_from if not A.warmup else None)
 if MF:      # xgq_scale.py's metric-c.json or a resume's adapt.json; the dense Hessian is too big at large N
     imm = jnp.asarray(json.load(open(MF))['inv_metric'])
@@ -61,9 +49,7 @@ else:
     # gradient): the same numbers as diag(jax.hessian), without holding the
     # dense Hessian's forward-over-reverse tape, which ran the cloud out of
     # memory at g/r/i's 8,000 epochs (2026-12-12)
-    gl = jax.grad(logp)
-    h = -np.asarray(jax.jit(lambda x: jax.lax.map(lambda e: jax.jvp(gl, (x,), (e,))[1] @ e, jnp.eye(dim)))(x))
-    imm = jnp.asarray(np.where(h > 0, 1 / np.maximum(h, 1e-12), 1.0).clip(1e-10, 10.0))
+    imm = jnp.asarray(inv_metric(diag_neg_hessian(logp, x, dim)))
 MV = None
 if A.modejump:
     from modejump import make_G, build_move
