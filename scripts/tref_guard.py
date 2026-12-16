@@ -12,13 +12,14 @@ Modes (S/N > 5 good g epochs, flag & 31 == 0, phases in rest days from t_ref):
   bracket10   an epoch within 10 d on each side
   pre10       an epoch within 10 d before t_ref (the looser variant)
 Counts on the analysis sample (runs/conv-out/tref_guard.csv): 552 / 441 train / 110 valid pass
-  quad7 303/241/62, bracket7 381/303/78, bracket10 453/367/86, pre10 505/412/93.
+  quad7 303/241/62, bracket7 381/303/78, bracket10 453/367/86, pre10 505/412/93 (t_ref rule v1).
+  pre10 on t_ref rule v2 (tref_rule.py, default since 2026-12-16): 500/407/93 (runs/conv-out/tref_v2.csv).
 """
 import numpy as np
 from dgsn.data.sample import light_curve
 
 MODES = ('none', 'quad7', 'bracket7', 'bracket10', 'pre10')
-DEFAULT = 'pre10'   # Alex's choice, 2026-12-16: 412 of 441 training, 93 of 110 validation
+DEFAULT = 'pre10'   # Alex's choice, 2026-12-16: 412 of 441 training, 93 of 110 validation on rule v1; 407 / 93 on v2
 
 
 def guard_ok(name, z, t_ref, kind, mode):

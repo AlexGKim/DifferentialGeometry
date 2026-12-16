@@ -2,7 +2,7 @@
 
     conda run -n dgsn python scripts/make_tref_seed.py --like jax/seeds/conv/n60bt --mean-from jax/seeds/conv/n60bw2 --out jax/seeds/conv/n60bd
 
-t_ref per object, no SALT2: good g epochs (flag & 31 == 0) in native flux; t_b is the brightest of those with
+t_ref per object, no SALT2 (the rule now lives in tref_rule.py; --tref-rule v2 by default, v1 as below): good g epochs (flag & 31 == 0) in native flux; t_b is the brightest of those with
 S/N > 5 over the whole light curve among those with at least two other S/N > 5 epochs within 7 rest days
 (an isolated bright epoch, such as ZTF20aaurmtf's at t0 - 231 d at twice the peak flux, is not the peak).  If at least 3 epochs with S/N > 5 lie within -7..+7 rest days of t_b, a
 weighted quadratic in time is fitted to every good g epoch within +-6 observer days of t_b (the rules of
@@ -29,34 +29,13 @@ from iband_data import mean3
 from iband_inits import start_point
 from dgsn.data.sample import light_curve, analysis_sample
 from tref_guard import MODES, guard_ok
-
-
-def quad_vertex(t, f, e):
-    A = np.vstack([np.ones_like(t), t, t * t]).T / e[:, None]
-    c, *_ = np.linalg.lstsq(A, f / e, rcond=None)
-    return (-c[1] / (2 * c[2]) if c[2] < 0 else np.nan)
-
-
-def t_ref(name, z):
-    lc = light_curve(name)
-    g = lc[((lc.flag.astype(int) & 31) == 0) & (lc['filter'] == 'ztfg')]
-    snr = g.flux / g.flux_err; hi = g[snr > 5]
-    t = hi.mjd.to_numpy()
-    near = (np.abs(t[:, None] - t[None, :]) / (1 + z) <= 7).sum(1)      # S/N > 5 epochs within 7 rest d, itself included
-    cand = hi[near >= 2] if (near >= 2).any() else hi                   # an isolated bright epoch is not the peak
-    tb = float(cand.mjd.iloc[np.argmax(cand.flux.to_numpy())])
-    if (np.abs(hi.mjd - tb) / (1 + z) <= 7).sum() >= 3:
-        w = g[np.abs(g.mjd - tb) <= 6]
-        if (w.mjd < tb).any() and (w.mjd > tb).any():
-            t = (w.mjd - tb).to_numpy(); v = quad_vertex(t, w.flux.to_numpy(), w.flux_err.to_numpy())
-            if np.isfinite(v) and t.min() <= v <= t.max():
-                return tb + v, 'quad', tb
-    return tb, 'bright', tb
+from tref_rule import RULES, t_ref
 
 
 ap = argparse.ArgumentParser()
 ap.add_argument('--like', required=True); ap.add_argument('--mean-from', required=True); ap.add_argument('--out', required=True)
 ap.add_argument('--guard', default='pre10', choices=MODES, help='tref_guard.py: keep t_ref only where the g peak is bracketed')
+ap.add_argument('--tref-rule', default='v2', choices=RULES, help='tref_rule.py; v1 reproduces n60bd/n73bd')
 ap.add_argument('--guard-drop', type=int, default=0, help='1: drop objects failing --guard; 0: stop if any fails')
 a = ap.parse_args()
 like, out = Path(a.like), Path(a.out)
@@ -72,7 +51,7 @@ assert not set(CONFIG) & set(EPOCH), f'builder does not reproduce {like} epoch a
 print(f'builder reproduces {like} epochs exactly ({base["N"]} epochs); config keys kept from --like: {CONFIG}')
 rows = []
 for n in names:
-    z = float(S0.loc[n].redshift); t0 = float(S0.loc[n].t0); tr, kind, tb = t_ref(n, z)
+    z = float(S0.loc[n].redshift); t0 = float(S0.loc[n].t0); tr, kind, tb = t_ref(n, z, a.tref_rule)
     rows.append(dict(name=n, z=z, t0=t0, t_ref=tr, kind=kind, t_b=tb, d_obs=tr - t0, d_rest=(tr - t0) / (1 + z)))
 T = pd.DataFrame(rows).set_index('name')
 T['guard_ok'] = [guard_ok(n, T.z[n], T.t_ref[n], T.kind[n], a.guard) for n in T.index]
