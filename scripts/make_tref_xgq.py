@@ -15,6 +15,8 @@ the globals come from --globals-from (the Mac's n73 rot_xgq1n run, same R): chai
 and its draw 500 for starts 5-8.  Objects: --place (the SALT2 placement moved to t_ref), x_p = x_psi = x_s = 0,
 per-chip terms 0, delta_t clipped to +-2.9; starts 2-8 add iband_inits.start_point's jitter (m_peak 0.05,
 colour 0.05, delta_t 0.3 d, per-chip 0.3) with rng seed c, start 1 none.
+
+--guard (tref_guard.py, default none): as make_tref_seed.py.
 """
 import argparse, json, sys
 from pathlib import Path
@@ -22,9 +24,11 @@ import numpy as np, pandas as pd
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from dgsn.stan.hier_data import build
 from dgsn.data.sample import analysis_sample
+from tref_guard import MODES, guard_ok
 
 ap = argparse.ArgumentParser()
 for k in ('like', 'tref', 'place', 'globals-from', 'out'): ap.add_argument(f'--{k}', required=True)
+ap.add_argument('--guard', default='none', choices=MODES); ap.add_argument('--guard-drop', type=int, default=0)
 a = ap.parse_args()
 ref = json.loads(Path(a.like).read_text()); names = json.loads((Path(a.like).parent / 'names.json').read_text())
 jl = lambda d: {k: (v.tolist() if isinstance(v, np.ndarray) else v) for k, v in d.items()}
@@ -36,6 +40,11 @@ bad = [k for k in EPOCH if not (np.shape(base[k]) == np.shape(ref[k]) and np.all
 assert not bad, f'builder does not reproduce {a.like}: {bad}'
 print(f'builder reproduces {a.like} epochs exactly ({base["N"]} epochs, N_grp {base["N_grp"]})')
 T = pd.read_csv(a.tref).set_index('name').loc[names]
+ok = [guard_ok(n, float(S0.loc[n].redshift), T.t_ref[n], T.kind[n], a.guard) for n in names]
+if not all(ok):
+    bad = [n for n, o in zip(names, ok) if not o]; print(f'guard {a.guard}: {len(bad)} of {len(names)} fail: {bad}')
+    if not a.guard_drop: sys.exit('objects fail the t_ref guard; pass --guard-drop 1 to drop them')
+    names = [n for n, o in zip(names, ok) if o]; T = T.loc[names]
 S1 = S0.copy(); S1.loc[names, 't0'] = T.t_ref
 d1 = mk(S1)
 new = dict(ref)

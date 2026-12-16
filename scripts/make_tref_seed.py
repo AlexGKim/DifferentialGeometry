@@ -17,6 +17,9 @@ d0_sd, smin/smax, delta, eps_t, quadrature) is --like's; w0 = 0 and L = I (white
 Starts: --like's eight starts (iband_inits.start_point, rng seed c, mean curve from --mean-from/inits/init-1.json,
 d_til.1 = 0) with the SALT2 placement moved to the new origin, delta_t -> delta_t + (t0 - t_ref): SALT2 is left
 only in the starting placement.
+
+--guard (tref_guard.py, default none) keeps t_ref only where the g peak is bracketed; failing objects stop the
+build, or with --guard-drop 1 leave the seed (the builder check and start-code check still use --like's full list).
 """
 import argparse, json, sys
 from pathlib import Path
@@ -25,6 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from iband_data import mean3
 from iband_inits import start_point
 from dgsn.data.sample import light_curve, analysis_sample
+from tref_guard import MODES, guard_ok
 
 
 def quad_vertex(t, f, e):
@@ -52,9 +56,11 @@ def t_ref(name, z):
 
 ap = argparse.ArgumentParser()
 ap.add_argument('--like', required=True); ap.add_argument('--mean-from', required=True); ap.add_argument('--out', required=True)
+ap.add_argument('--guard', default='none', choices=MODES, help='tref_guard.py: keep t_ref only where the g peak is bracketed')
+ap.add_argument('--guard-drop', type=int, default=0, help='1: drop objects failing --guard; 0: stop if any fails')
 a = ap.parse_args()
 like, out = Path(a.like), Path(a.out)
-ref = json.loads((like / 'data-gri-b.json').read_text()); names = json.loads((like / 'names.json').read_text())
+ref = json.loads((like / 'data-gri-b.json').read_text()); names = json.loads((like / 'names.json').read_text()); names_like = list(names)
 S0 = analysis_sample()
 CONFIG = []
 base = mean3(names, True, sample=S0)
@@ -69,6 +75,11 @@ for n in names:
     z = float(S0.loc[n].redshift); t0 = float(S0.loc[n].t0); tr, kind, tb = t_ref(n, z)
     rows.append(dict(name=n, z=z, t0=t0, t_ref=tr, kind=kind, t_b=tb, d_obs=tr - t0, d_rest=(tr - t0) / (1 + z)))
 T = pd.DataFrame(rows).set_index('name')
+T['guard_ok'] = [guard_ok(n, T.z[n], T.t_ref[n], T.kind[n], a.guard) for n in T.index]
+if not T.guard_ok.all():
+    bad = list(T.index[~T.guard_ok]); print(f'guard {a.guard}: {len(bad)} of {len(T)} fail: {bad}')
+    if not a.guard_drop: sys.exit('objects fail the t_ref guard; pass --guard-drop 1 to drop them')
+    names = [n for n in names if T.guard_ok[n]]; T = T.loc[names]
 S1 = S0.copy(); S1.loc[names, 't0'] = T.t_ref
 d = mean3(names, True, sample=S1)
 new = dict(ref)
@@ -92,7 +103,7 @@ for c in range(1, 9):
     (out / 'inits8' / f'init-{c}.json').write_text(json.dumps(p))
 # the same start code on --like's own data and placement must give --like's starts
 pl0 = json.loads((like / 'inits8' / 'place.json').read_text())
-p1 = start_point(ref, {'n3': Sm}, np.random.default_rng(3), 1.0, [pl0[n] for n in names]); p1['d_til'] = np.asarray(p1['d_til']); p1['d_til'][0] = 0
+p1 = start_point(ref, {'n3': Sm}, np.random.default_rng(3), 1.0, [pl0[n] for n in names_like]); p1['d_til'] = np.asarray(p1['d_til']); p1['d_til'][0] = 0
 o3 = json.loads((like / 'inits8' / 'init-3.json').read_text())
 print('start code reproduces', like, 'init-3:', max(float(np.max(np.abs(np.ravel(o3[k]) - np.ravel(p1[k])))) for k in o3))
 b = np.asarray(new['band']); b0 = np.asarray(ref['band'])
