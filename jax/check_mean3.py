@@ -22,7 +22,7 @@ ap.add_argument('--data', required=True); ap.add_argument('--start', required=Tr
 ap.add_argument('--points', type=int, default=4); ap.add_argument('--seed', type=int, default=0)
 A = ap.parse_args()
 d = json.load(open(A.data))
-for k, v in (('bishop', 0), ('bish_n', 400), ('lin_ext', 0), ('chart_rot', 0), ('Rchart', np.eye(3).tolist()), ('mpk_sd', 0.0), ('d0_sd', 0.0), ('tvec', 0), ('tvec_a', 0.05), ('mu0', 0)):
+for k, v in (('bishop', 0), ('bish_n', 400), ('lin_ext', 0), ('chart_rot', 0), ('Rchart', np.eye(3).tolist()), ('mpk_sd', 0.0), ('d0_sd', 0.0), ('tvec', 0), ('tvec_a', 0.05), ('mu0', 0), ('dev_sd', 1.0)):
     d.setdefault(k, v)
 if 'm_bright' not in d: d['m_bright'] = [20.0] * d['N_sn']
 d['m_bright'] = [x if np.isfinite(x) else float(np.nanmedian(d['m_bright'])) for x in np.asarray(d['m_bright'], float)]
