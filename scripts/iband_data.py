@@ -35,9 +35,9 @@ def jsonable(d):
 KPSI_GRI = 16
 
 
-def mean3(names, with_i, mix_eps=0.01, mix_k=10.0):
+def mean3(names, with_i, mix_eps=0.01, mix_k=10.0, sample=None):
     kp = KPSI_GRI if with_i else 12
-    d = build(list(names), kp, 8, rot=True, k_c=kp, chip=True, with_i=with_i)
+    d = build(list(names), kp, 8, rot=True, k_c=kp, chip=True, with_i=with_i, sample=sample)
     d.update(qbar_on=1, qbar_npan=4, mix_eps=mix_eps, mix_k=mix_k, n_band=3 if with_i else 2)
     band, st, sp = np.asarray(d["band"]), np.asarray(d["start"]) - 1, np.asarray(d["stop"])
     has = np.array([(band[a:b] == 3).any() for a, b in zip(st, sp)])
