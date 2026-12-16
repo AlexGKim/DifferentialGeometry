@@ -18,7 +18,7 @@ Starts: --like's eight starts (iband_inits.start_point, rng seed c, mean curve f
 d_til.1 = 0) with the SALT2 placement moved to the new origin, delta_t -> delta_t + (t0 - t_ref): SALT2 is left
 only in the starting placement.
 
---guard (tref_guard.py, default none) keeps t_ref only where the g peak is bracketed; failing objects stop the
+--guard (tref_guard.py, default pre10 since 2026-12-16, Alex's choice; none reproduces the earlier seeds) keeps t_ref only where the g peak is bracketed; failing objects stop the
 build, or with --guard-drop 1 leave the seed (the builder check and start-code check still use --like's full list).
 """
 import argparse, json, sys
@@ -56,7 +56,7 @@ def t_ref(name, z):
 
 ap = argparse.ArgumentParser()
 ap.add_argument('--like', required=True); ap.add_argument('--mean-from', required=True); ap.add_argument('--out', required=True)
-ap.add_argument('--guard', default='none', choices=MODES, help='tref_guard.py: keep t_ref only where the g peak is bracketed')
+ap.add_argument('--guard', default='pre10', choices=MODES, help='tref_guard.py: keep t_ref only where the g peak is bracketed')
 ap.add_argument('--guard-drop', type=int, default=0, help='1: drop objects failing --guard; 0: stop if any fails')
 a = ap.parse_args()
 like, out = Path(a.like), Path(a.out)

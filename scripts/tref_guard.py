@@ -18,6 +18,7 @@ import numpy as np
 from dgsn.data.sample import light_curve
 
 MODES = ('none', 'quad7', 'bracket7', 'bracket10', 'pre10')
+DEFAULT = 'pre10'   # Alex's choice, 2026-12-16: 412 of 441 training, 93 of 110 validation
 
 
 def guard_ok(name, z, t_ref, kind, mode):
