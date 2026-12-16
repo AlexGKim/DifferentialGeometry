@@ -33,7 +33,7 @@ def build(d):
               chart_rot=int(d.get('chart_rot', 0)), Rchart=np.asarray(d.get('Rchart', np.eye(3)), float),
               mpk_sd=float(d.get('mpk_sd', 0.0)), bishop=int(d.get('bishop', 0)), bish_n=int(d.get('bish_n', 400)),
               tvec=int(d.get('tvec', 0)), tvec_a=float(d.get('tvec_a', d['delta'])),
-              mu0=int(d.get('mu0', 0)), dev_sd=float(d.get('dev_sd', 1.0)))
+              mu0=int(d.get('mu0', 0)), dev_sd=float(d.get('dev_sd', 1.0)), ci_sd=float(d.get('ci_sd', -1.0)))
     eu = TD['eu']; h = 0.5 * np.diff(eu); c = 0.5 * (eu[1:] + eu[:-1])
     TD['un'] = (c[:, None] + h[:, None] * TD['xg']).ravel()      # turning-basis quadrature nodes in u
     if TD['mpk_sd'] > 0:
@@ -248,9 +248,9 @@ def make_logp(TD):
         lp += -0.5 * jnp.sum((p['d_dev'] / TD['d_sd']) ** 2)
         lp += -0.5 * (p['mu_delta'] / TD['d_sd']) ** 2
         if TD['dev_sd'] > 0:   # weak priors, rot_mean3.stan; dev_sd = 0 switches them off (2026-12-16)
-            iv = 1.0 / TD['dev_sd'] ** 2
-            lp += -0.5 * iv * (jnp.sum(p['x_s'] ** 2) + jnp.sum(p['c_dev'] ** 2))
-            if Ni > 1: lp += -0.5 * iv * jnp.sum(p['ci_dev'] ** 2)
+            lp += -0.5 / TD['dev_sd'] ** 2 * (jnp.sum(p['x_s'] ** 2) + jnp.sum(p['c_dev'] ** 2))
+        csd = TD['dev_sd'] if TD['ci_sd'] < 0 else TD['ci_sd']   # ci_sd < 0: dev_sd's value; 0 = off (common recipe)
+        if Ni > 1 and csd > 0: lp += -0.5 / csd ** 2 * jnp.sum(p['ci_dev'] ** 2)
         lp += -0.5 * jnp.sum(p['z_zp'] ** 2) - 0.5 * jnp.sum(p['z_off'] ** 2)
         lp += rough_prior(p)
         if TD['mpk_sd'] > 0:  # m_peak ~ N(m_bright, mpk_sd): no 'gave up' plateau at m_peak -> 30 (2026-12-14)

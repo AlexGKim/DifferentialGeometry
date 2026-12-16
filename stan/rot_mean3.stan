@@ -83,7 +83,8 @@ data {
   real<lower=0> d0_sd;             // > 0: d0 ~ normal(0, d0_sd), the anchor held at g maximum (2026-12-15)
   int<lower=0, upper=1> tvec;      // 1: tangent v/|v|, v = (s/sqrt(s^2+a^2), P, Q): g max at s = 0, no pole (2026-12-15)
   real<lower=0> tvec_a;            // a in the g component of v
-  real<lower=0> dev_sd;            // sd of the weak priors on x_s, c_dev, ci_dev; 0 = off (2026-12-16)
+  real<lower=0> dev_sd;            // sd of the weak priors on x_s, c_dev (and ci_dev unless ci_sd >= 0); 0 = off (2026-12-16)
+  real ci_sd;                      // sd of the ci_dev prior; < 0: dev_sd's value, 0 = off (2026-12-16, common recipe)
   int<lower=0, upper=1> mu0;       // 1: mean delta_t = 0, time origin at the sample-mean catalogue t0 (2026-12-15)
 }
 transformed data {
@@ -158,8 +159,8 @@ model {
   if (dev_sd > 0) {
     x_s ~ normal(0, dev_sd);
     c_dev ~ normal(0, dev_sd);
-    if (N_i > 1) ci_dev ~ normal(0, dev_sd);
   }
+  if (N_i > 1 && (ci_sd < 0 ? dev_sd : ci_sd) > 0) ci_dev ~ normal(0, ci_sd < 0 ? dev_sd : ci_sd);
   d_dev ~ normal(0, d_sd);
   z_zp ~ std_normal();
   z_off ~ std_normal();
