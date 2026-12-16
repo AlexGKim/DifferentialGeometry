@@ -11,6 +11,7 @@ Modes (S/N > 5 good g epochs, flag & 31 == 0, phases in rest days from t_ref):
   bracket7    an epoch within 7 d on each side (kind 'bright' allowed)
   bracket10   an epoch within 10 d on each side
   pre10       an epoch within 10 d before t_ref (the looser variant)
+  pre10gr     an S/N > 5 g OR r epoch within 10 d before t_ref (for t_ref rule v3)
 Counts on the analysis sample (runs/conv-out/tref_guard.csv): 552 / 441 train / 110 valid pass
   quad7 303/241/62, bracket7 381/303/78, bracket10 453/367/86, pre10 505/412/93 (t_ref rule v1).
   pre10 on t_ref rule v2 (tref_rule.py, default since 2026-12-16): 500/407/93 (runs/conv-out/tref_v2.csv).
@@ -18,7 +19,7 @@ Counts on the analysis sample (runs/conv-out/tref_guard.csv): 552 / 441 train / 
 import numpy as np
 from dgsn.data.sample import light_curve
 
-MODES = ('none', 'quad7', 'bracket7', 'bracket10', 'pre10')
+MODES = ('none', 'quad7', 'bracket7', 'bracket10', 'pre10', 'pre10gr')
 DEFAULT = 'pre10'   # Alex's choice, 2026-12-16: 412 of 441 training, 93 of 110 validation on rule v1; 407 / 93 on v2
 
 
@@ -26,7 +27,7 @@ def guard_ok(name, z, t_ref, kind, mode):
     if mode == 'none':
         return True
     lc = light_curve(name)
-    g = lc[((lc.flag.astype(int) & 31) == 0) & (lc['filter'] == 'ztfg')]
+    g = lc[((lc.flag.astype(int) & 31) == 0) & (lc['filter'].isin(['ztfg', 'ztfr']) if mode == 'pre10gr' else lc['filter'] == 'ztfg')]
     ph = (g.mjd[g.flux / g.flux_err > 5].to_numpy() - t_ref) / (1 + z)
     pre = lambda w: bool(((ph < 0) & (ph >= -w)).any()); post = lambda w: bool(((ph > 0) & (ph <= w)).any())
     if mode == 'quad7':
@@ -35,6 +36,6 @@ def guard_ok(name, z, t_ref, kind, mode):
         return pre(7) and post(7)
     if mode == 'bracket10':
         return pre(10) and post(10)
-    if mode == 'pre10':
+    if mode in ('pre10', 'pre10gr'):
         return pre(10)
     raise ValueError(mode)

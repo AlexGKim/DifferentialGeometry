@@ -18,8 +18,8 @@ v2 (default): (a) the cluster test counts hi epochs in g or r: a candidate needs
 import numpy as np
 from dgsn.data.sample import light_curve
 
-RULES = ('v1', 'v2')
-DEFAULT = 'v2'
+RULES = ('v1', 'v2', 'v3')
+DEFAULT = 'v3'
 
 
 def quad_fit(t, f, e):
@@ -58,6 +58,8 @@ def t_ref(name, z, rule=DEFAULT):
         tb = float(cand.mjd.iloc[np.argmax(cand.flux.to_numpy())])
         q = _quad_at(g, hi, tb, z)
         return (q[0], 'quad', tb) if q else (tb, 'bright', tb)
+    if rule == 'v3':
+        return t_ref_v3(name, z)
     if rule != 'v2':
         raise ValueError(rule)
     gr = good[good['filter'].isin(['ztfg', 'ztfr'])]
@@ -74,3 +76,60 @@ def t_ref(name, z, rule=DEFAULT):
         if float(r.flux) >= 0.6 * fmax:
             return tb, 'bright', tb
     return float(cand.mjd.iloc[0]), 'bright', float(cand.mjd.iloc[0])
+
+
+# ---- v3 (2026-12-16): both bands ----
+# v3: a peak per band with the v2 logic, each band on its own (quad vertex on that band's good epochs, else the
+# brightest candidate; candidates need another S/N > 5 g or r epoch on a different night within 7 rest d; the 0.6
+# brightness guard within the band).  A peak is 'covered' if an S/N > 5 g or r epoch lies within 7 rest d on each
+# side.  t_ref = the g peak if covered; else the r peak minus R_MINUS_G (the median r - g peak offset over objects
+# where both bands have a quad vertex) if covered; else the band whose peak epoch has the higher S/N (shifted if r).
+R_MINUS_G = 0.9710   # rest d: median r - g over the 238 of 552 with a quad vertex in both bands (obs-d median +1.007,
+                     # IQR +0.48..+1.66 obs d); scripts/tref_v3_offset.py recomputes it.  Applied as R_MINUS_G * (1 + z).
+
+
+def band_peak(good, band, z, tgr):
+    b = good[good['filter'] == band]
+    hi = b[b.flux / b.flux_err > 5]
+    if not len(hi):
+        return None
+    t = hi.mjd.to_numpy(); dt = np.abs(t[:, None] - tgr[None, :])
+    ok = ((dt > 0.5) & (dt / (1 + z) <= 7)).any(1)
+    cand = hi[ok] if ok.any() else hi
+    cand = cand.iloc[np.argsort(-cand.flux.to_numpy(), kind='stable')]
+    fmax = float(cand.flux.iloc[0])
+    for _, r in cand.iterrows():
+        tb = float(r.mjd); q = _quad_at(b, hi, tb, z)
+        if q and q[1] >= 0.6 * fmax:
+            return dict(t=q[0], kind='quad', snr=float(r.flux / r.flux_err))
+        if float(r.flux) >= 0.6 * fmax:
+            return dict(t=tb, kind='bright', snr=float(r.flux / r.flux_err))
+    r = cand.iloc[0]; return dict(t=float(r.mjd), kind='bright', snr=float(r.flux / r.flux_err))
+
+
+def covered(tgr, t, z, w=7.0):
+    ph = (tgr - t) / (1 + z)
+    return bool(((ph < 0) & (ph >= -w)).any() and ((ph > 0) & (ph <= w)).any())
+
+
+def peaks_v3(name, z):
+    """Per-band peaks and coverage, the inputs of rule v3."""
+    lc = light_curve(name); good = lc[(lc.flag.astype(int) & 31) == 0]
+    gr = good[good['filter'].isin(['ztfg', 'ztfr'])]
+    tgr = gr.mjd[gr.flux / gr.flux_err > 5].to_numpy()
+    P = {k: band_peak(good, f'ztf{k}', z, tgr) for k in ('g', 'r')}
+    for p in P.values():
+        if p: p['cov'] = covered(tgr, p['t'], z)
+    return P
+
+
+def t_ref_v3(name, z, offset=None):
+    off = R_MINUS_G if offset is None else offset
+    P = peaks_v3(name, z); g, r = P['g'], P['r']
+    if g and g['cov']:
+        return g['t'], 'g-' + g['kind'], g['t']
+    if r and r['cov']:
+        return r['t'] - off * (1 + z), 'r-' + r['kind'], r['t']
+    if g and (not r or g['snr'] >= r['snr']):
+        return g['t'], 'g-' + g['kind'] + '-unc', g['t']
+    return r['t'] - off * (1 + z), 'r-' + r['kind'] + '-unc', r['t']

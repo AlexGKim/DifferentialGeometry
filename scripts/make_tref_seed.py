@@ -2,7 +2,7 @@
 
     conda run -n dgsn python scripts/make_tref_seed.py --like jax/seeds/conv/n60bt --mean-from jax/seeds/conv/n60bw2 --out jax/seeds/conv/n60bd
 
-t_ref per object, no SALT2 (the rule now lives in tref_rule.py; --tref-rule v2 by default, v1 as below): good g epochs (flag & 31 == 0) in native flux; t_b is the brightest of those with
+t_ref per object, no SALT2 (the rule now lives in tref_rule.py; --tref-rule v3 by default, v1 as below): good g epochs (flag & 31 == 0) in native flux; t_b is the brightest of those with
 S/N > 5 over the whole light curve among those with at least two other S/N > 5 epochs within 7 rest days
 (an isolated bright epoch, such as ZTF20aaurmtf's at t0 - 231 d at twice the peak flux, is not the peak).  If at least 3 epochs with S/N > 5 lie within -7..+7 rest days of t_b, a
 weighted quadratic in time is fitted to every good g epoch within +-6 observer days of t_b (the rules of
@@ -35,7 +35,7 @@ from tref_rule import RULES, t_ref
 ap = argparse.ArgumentParser()
 ap.add_argument('--like', required=True); ap.add_argument('--mean-from', required=True); ap.add_argument('--out', required=True)
 ap.add_argument('--guard', default='pre10', choices=MODES, help='tref_guard.py: keep t_ref only where the g peak is bracketed')
-ap.add_argument('--tref-rule', default='v2', choices=RULES, help='tref_rule.py; v1 reproduces n60bd/n73bd')
+ap.add_argument('--tref-rule', default='v3', choices=RULES, help='tref_rule.py; v1 reproduces n60bd/n73bd')
 ap.add_argument('--guard-drop', type=int, default=0, help='1: drop objects failing --guard; 0: stop if any fails')
 a = ap.parse_args()
 like, out = Path(a.like), Path(a.out)
