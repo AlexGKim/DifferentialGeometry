@@ -83,6 +83,7 @@ def build(d):
     # per-chip calibration (rot_xgq data block, 2026-12-05): grp 0 = reference group, no term
     N_grp = int(d.get('N_grp', 0))
     grp = np.asarray(d.get('grp', np.zeros(len(band), int)), int)
+    T_['lin_ext'] = int(d.get('lin_ext', 0))
     T_.update(N_grp=N_grp, fgrp=grp, fgon=(grp > 0), fgi=np.maximum(grp - 1, 0),
               zp_sd=np.asarray(d.get('zp_sd', [0.0, 0.0]), float), off_sd=np.asarray(d.get('off_sd', [0.0, 0.0]), float))
     return T_
@@ -266,6 +267,10 @@ def flat_loglike(TD, m_peak, colr, x_s, x_p, x_psi, delta_t, alpha, a, b, c, d, 
     jc = jnp.cosh(Un) * wg
     gx = Cx[i, q] + (jc * jnp.cos(ps)).sum(1) * hw * TD['delta']
     gy = Cy[i, q] + (jc * jnp.sin(ps)).sum(1) * hw * TD['delta']
+    if TD.get('lin_ext', 0):   # straight continuation past [smin, smax] (2026-12-16), as rot_mean3
+        ue = jnp.arcsinh(s_hat / TD['delta']); rr = s - s_hat
+        pe = off[i] + jax.vmap(lambda x, cf: leg_series(x[None], cf, TD['ulo'], TD['uhi'])[0])(ue, Tpc[i])
+        gx = gx + rr * jnp.cos(pe); gy = gy + rr * jnp.sin(pe)
     ca, sa = jnp.cos(alpha[i]), jnp.sin(alpha[i])
     g0 = ca * gx - sa * gy; g1 = sa * gx + ca * gy
     mag = jnp.where(TD['fisg'], g0 + m_peak[i], g1 + m_peak[i] - colr[i])

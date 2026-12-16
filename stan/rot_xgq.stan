@@ -674,7 +674,7 @@ model {
                        a, b, c, d, pmin, pmax, smin, smax, eps, eps_t, eps_s, zp,
                        Kq, vlo, vhi, delta_p, Kpsi, ulo, uhi, delta, m, J,
                        edges_v, Xv_nodes, jacw_v, edges_u, Xu_nodes, jacw_u, xg, wg, P0, T,
-                       anchor_v, mix_eps, mix_k);
+                       anchor_v, mix_eps, mix_k, 0);
 }
 generated quantities {
   // The two sign conventions of Section 2.3, as joint relabelings.

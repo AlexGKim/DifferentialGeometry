@@ -1008,7 +1008,7 @@ functions {
                    int m, int J, vector edges_v, matrix Xv_nodes, vector jacw_v,
                    vector edges_u, matrix Xu_nodes, vector jacw_u,
                    vector xg, vector wg, row_vector P0, matrix T,
-                   row_vector anchor, real mix_eps, real mix_k) {
+                   row_vector anchor, real mix_eps, real mix_k, int lin_ext) {
     real total = 0;
     for (n in sn) {
       int lo = start[n];
@@ -1019,6 +1019,24 @@ functions {
           Kq, vlo, vhi, delta_p, Kpsi, ulo, uhi, delta, m, J,
           edges_v, Xv_nodes, jacw_v, edges_u, Xu_nodes, jacw_u, xg, wg, P0, T,
           anchor);
+      if (lin_ext == 1) {   // straight continuation past [smin, smax] (2026-12-16), as rot_mean3:
+        // epochs at s outside the turning range sit on the end tangent, C(s_hat) + (s - s_hat) T(s_hat)
+        int Nn = hi - lo + 1;
+        vector[Kpsi - 1] Tpc = T * (d + x_psi[n] * c);
+        real off = -pi() / 2 - P0 * Tpc;
+        real ca = cos(alpha[n]);
+        real sa = sin(alpha[n]);
+        for (k in 1:Nn) {
+          real r = lf[k, 3] - lf[k, 4];
+          if (r != 0) {
+            real pe = off + legendre_series(rep_vector(u_of_s(lf[k, 4], delta), 1), Tpc, ulo, uhi)[1];
+            real tx = cos(pe);
+            real ty = sin(pe);
+            real dm = band[lo + k - 1] == 1 ? r * (ca * tx - sa * ty) : r * (sa * tx + ca * ty);
+            lf[k, 1] += -0.4 * log(10) * dm;
+          }
+        }
+      }
       total += neg2_loglike_mix(f[lo:hi], sig_f[lo:hi],
                                 g_scale[lo:hi] .* exp(lf[:, 1]) + g_add[lo:hi],
                                 exp(lf[:, 2]), sfrac[lo:hi], mix_eps, mix_k);

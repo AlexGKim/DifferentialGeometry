@@ -220,6 +220,7 @@ data {
   array[N] int<lower=0, upper=N_grp> grp;
   vector<lower=0>[2] zp_sd;
   vector<lower=0>[2] off_sd;
+  int<lower=0, upper=1> lin_ext;   // 1: straight continuation past [smin, smax], as rot_mean3 (2026-12-16)
 }
 transformed data {
 #include dgsn_grid_tdata.stan
@@ -686,7 +687,7 @@ model {
                        a, b, c, d, pmin, pmax, smin, smax, eps, eps_t, eps_s, zp,
                        Kq, vlo, vhi, delta_p, Kpsi, ulo, uhi, delta, m, J,
                        edges_v, Xv_nodes, jacw_v, edges_u, Xu_nodes, jacw_u, xg, wg, P0, T,
-                       anchor_v, mix_eps, mix_k);
+                       anchor_v, mix_eps, mix_k, lin_ext);
 }
 generated quantities {
   // The two sign conventions of Section 2.3, as joint relabelings.
