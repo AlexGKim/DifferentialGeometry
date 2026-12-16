@@ -1,1303 +1,780 @@
 \documentclass[11pt]{article}
 \usepackage[margin=1in]{geometry}
-\usepackage{lmodern}
 \usepackage[T1]{fontenc}
-\usepackage{amsmath,amssymb,amsthm}
-\usepackage{booktabs}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb,booktabs}
+\usepackage{xurl}
+\usepackage{tikz}
+\usepackage{float}
+\usetikzlibrary{arrows.meta,positioning}
+\tikzset{
+  pilot dag/.style={x=1cm,y=1cm,font=\small},
+  dag edge/.style={-{Stealth[length=2mm]},semithick,draw=black!75},
+  dag point/.style={circle,fill=black,minimum size=5pt,inner sep=0pt},
+  dag label/.style={align=center,inner sep=1pt,fill=white},
+  dag input/.style={rectangle,draw=black!50,rounded corners=2pt,
+                    text width=4.05cm,align=center,inner sep=5pt},
+  dag parameters/.style={dag input,fill=black!5},
+  dag carry/.style={rectangle,draw=black!50,densely dashed,rounded corners=2pt,
+                    align=center,inner sep=5pt},
+  dag observed/.style={dag carry,solid,fill=black!12}
+}
 \usepackage[hidelinks]{hyperref}
-\usepackage{xcolor}
-\usepackage{graphicx}
-\input{macros}
+\InputIfFileExists{macros.tex}{}{}
+\newcommand{\src}[1]{\nolinkurl{#1}}
+\providecommand{\dd}{\mathrm{d}}
 
-\newcommand{\file}[1]{\texttt{#1}}
-\newcommand{\code}[1]{\texttt{#1}}
-
-\title{What the Code Implements}
-\author{read out of \file{stan/} and \file{src/dgsn/stan/}}
-\date{\today}
+\title{Implementation of the Differential-Geometry Light-Curve Fits}
+\date{16 December 2026}
+\author{}
 
 \begin{document}
 \maketitle
 
-\noindent
-\file{model-definition.tex} says what the model should be. This says what the code does. It
-is written from \file{stan/} and \file{src/dgsn/stan/data.py} and not from that note, so
-that the two can be compared and any divergence seen rather than assumed away. Every
-statement below names the file and function it comes from.
+The \emph{pilot sample} is the fixed set of 73 ZTF DR2 Type Ia
+supernovae used to test convergence of all three model variants.
+This note describes the likelihood and posterior used by the pilot runs
+\src{rc73/gr2}, \src{rc73/xgq}, and \src{rc73/gri-r}. The fitting code is from
+\src{5627c8c} on the Mac and is identical at \src{1cc7d13} on the fitting branch.
+The last run uses a locally generated re-whitened input. The input JSONs and
+launch commands determine the settings reported below.
 
-\paragraph{How to read the correspondence.} Each implemented piece is tagged with where it
-comes from in the note. Equation and section numbers are the note's own.
-\begin{itemize}
-\item[\textbf{[=]}] \emph{As written.} The code evaluates the note's equation directly.
-\item[\textbf{[+]}] \emph{Fused.} The code evaluates a single expression that the note states
-  across two or more places --- usually a defining equation in Section~2 together with a
-  change of variable or a Jacobian recorded in Section~5.1. These are not divergences, but
-  they are where a reader of one section alone can form the wrong expectation, and
-  Section~\ref{sec:fused} says so explicitly.
-\item[\textbf{[c]}] \emph{Construction.} The note states a property; the code obtains it by
-  how it builds the basis rather than by imposing a condition, so the property holds
-  identically and there is nothing to check at run time.
-\item[\textbf{[!]}] \emph{Divergent.} The code and the note disagree. Collected in
-  Section~\ref{sec:differ}.
-\item[\textbf{[0]}] \emph{Not in the note.} Machinery with no counterpart there.
-\end{itemize}
-
-\section{The programs}
-
-One \code{functions} block, \file{stan/dgsn\_functions.stan}, is \code{\#include}d by every
-program; the grid declarations are \file{dgsn\_grid\_data.stan} in a \code{data} block and
-\file{dgsn\_grid\_tdata.stan} in a \code{transformed data} block. Nothing per-supernova is
-hard-coded: every constant arrives as data from \file{src/dgsn/stan/data.py}.
-
-\begin{tabular}{llll}
+\begin{center}
+\begin{tabular}{lll}
 \toprule
-program & samples & purpose & \\
+Fit & Stan reference & Object-specific shape beyond stretch \\
 \midrule
-\file{hier.stan}        & the hierarchy & Section~5, stages 3 and 4 & \textbf{[=]} \\
-\file{hier\_nomode.stan} & the hierarchy with $\shapeturn \equiv 0$ & whether the turning mode earns its place & \textbf{[0]} \\
-\file{hier\_common.stan} & also with $x_p \equiv 0$ & whether either does & \textbf{[0]} \\
-\file{single\_sn.stan}  & one supernova, globals as data & Section~5.2, stage 2 & \textbf{[=]} \\
-\file{track\_fit.stan}  & one track, no priors & \salt\ floors, Section~5.2 & \textbf{[=]} \\
-\file{forward.stan}     & nothing (\code{fixed\_param}) & the forward map for diagnostics & \textbf{[=]} \\
-\file{jacobian.stan}    & nothing (\code{fixed\_param}) & log fluxes, for the Fisher information & \textbf{[0]} \\
-\file{checks.stan}      & nothing (\code{fixed\_param}) & closed-form quadrature tests & \textbf{[=]} \\
+Plain \(g/r\) & \src{rot_mean3.stan}, two bands & None \\
+Extended \(g/r\) & \src{rot_xgq1n.stan} & Traversal and turning departures \\
+\(g/r/i\) & \src{rot_mean3.stan}, three bands & None \\
 \bottomrule
 \end{tabular}
-
-\section{The forward map}
-
-\code{log\_flux} in \file{dgsn\_functions.stan} takes an epoch's $\Delta t$ and band and
-returns four columns: log flux, log taper, arclength before the clamp, arclength after. It
-runs in four steps, which assemble Eqs.~(7), (8), (10), (17) and (19)--(20) of the note.
-
-\paragraph{Phase, clamped. [+] Eq.~(7) with Eq.~(19).} With $\Delta$ the offset and
-$\zred$ known,
-\begin{equation}
-  w_{i} = \frac{(\Delta t_{i} - \Delta)/(1 + \zred) - \phase_{\min}}
-               {\phase_{\max} - \phase_{\min}} , \qquad
-  \hat\phase_{i} = \phase_{\min} + (\phase_{\max} - \phase_{\min})\,
-    \mathrm{clamp01}(w_{i}, \epsilon) ,
-\end{equation}
-which is Eq.~(7)'s $\phase = (t - \tmax)/(1 + \zred)$ with $\tmax = t_{0} + \Delta$,
-composed with the clamp of Eq.~(19): $\mathrm{clamp01}(w, \epsilon) =
-\mathrm{softplus}(w, \epsilon) - \mathrm{softplus}(w - 1, \epsilon)$ and
-$\mathrm{softplus}(x, \epsilon) = \epsilon\log(1 + e^{x/\epsilon})$, written branch-free so
-that neither limb overflows --- an implementation detail with no counterpart in the note,
-and algebraically identical to it. The taper is
-$\log\mathcal{T}_{i} = -[e_{i}/\epsilon_{t}]^{2}$ with
-$e_{i} = \mathrm{softplus}(-w_{i}, \epsilon_{t}/10) +
-\mathrm{softplus}(w_{i} - 1, \epsilon_{t}/10)$, so it is evaluated at the \emph{unclamped}
-$w$, which is what lets it measure how far outside the window the epoch is rather than
-where the clamp put it. It multiplies that epoch's term in Eq.~(18) and not the predicted
-flux: outside the window an epoch is deweighted, never assigned a different expected
-value.
-
-\paragraph{Arclength, clamped. [+] Eq.~(10) with Eq.~(12), Section~5.1's Jacobian, and
-Eq.~(20).} \code{arclength} integrates
-\begin{equation}
-  \arc(\phase) = e^{\xstretch}\!\int_{0}^{\phase}
-    \exp[q_{0} + x_p q_{1}]\,\delta_{p}\cosh v\,\dd v ,
-\end{equation}
-which is the \emph{one} place three of the note's statements are fused, and the fusion is
-worth naming. Eq.~(10) gives $\dd\arc/\dd\phase = \exp[\xstretch + q_{0} + x_p q_{1}]$ with
-$\arc(\phase) = \int_{0}^{\phase}$, an integral in $\dd\phase$. Eq.~(12) gives
-$v = \asinh(\phase/\delta_{p})$ with $\delta_{p} = 1$~d. And Section~5.1 --- four sections
-later, in prose rather than an equation --- supplies $\dd\phase = \delta_{p}\cosh v\,\dd v$.
-The code integrates over fixed $v$ nodes with the weights already multiplied by that
-Jacobian, \code{jacw\_v}, so the expression above is what it evaluates and no single
-equation of the note matches it. $\xstretch$ leaves the integral as a multiplicative
-$e^{\xstretch}$, and the coefficient vector passed in is
-$\mathbf{b} + x_p\mathbf{a}$. Then the clamp of Eq.~(20) with $\epsilon_{s}$ onto
-$[\arc_{\min}, \arcmax]$.
-
-\paragraph{The curve. [+] Eq.~(5) with Eqs.~(9), (14) and Section~5.1's Jacobian.}
-\code{curve} integrates
-$\curve(\arc) = \int_{0}^{\arc}(\cos\psi, \sin\psi)\,\delta\cosh u\,\dd u$ with
-$\psi(u) = -\pi/2 + \tilde{\mathbf{P}}(u)\cdot(\mathbf{d} + \shapeturn\mathbf{c})$, at the
-clamped $\hat\arc$. The same three-way fusion as the traversal: Eq.~(5) for the integral,
-Eq.~(9) for $\psi$, Eq.~(14) for $u = \asinh(\arc/\delta)$, and Section~5.1 for
-$\dd\arc = \delta\cosh u\,\dd u$. Here, and unlike the traversal, the note's gauge is
-written in the same measure the integral carries --- see Section~\ref{sec:gauge}.
-
-\paragraph{Magnitudes and flux. [=] Eqs.~(8) and (17).} Band $1$ is $g$, band $2$ is
-$r$:
-\begin{equation}
-  \magg = \curve_{1} + \peakmag , \qquad \magr = \curve_{2} + \peakmag - \colr ,
-  \qquad
-  \log \hat f_{i} = -0.4\ln 10\,(m_{b_{i}} - \zp) + \log\mathcal{T}_{i} .
-\end{equation}
-The two basis vectors of magnitude space are therefore $(1,1)$ for $\peakmag$ and $(0,-1)$
-for $\colr$, as coefficients and not as a rotation.
-
-\section{The two bases}
-\label{sec:bases}
-
-Eqs.~(13) and (15) of the note give the expansions; the orthonormality each one satisfies is
-a property of how the code builds it.
-
-\code{legendre\_row} returns degrees $0$ to $n-1$ on $[lo, hi]$, each scaled by
-$\sqrt{(2k+1)/(hi-lo)}$, so the set is orthonormal under $\int fg\,\dd x$ over that
-interval.
-
-\paragraph{Traversal. [c] Eq.~(13).} \code{traversal\_row} is
-\code{legendre\_row(v, Kq, vlo, vhi)[2:Kq]}:
-degrees $1$ to $K_{q}-1$ in $v$, the constant dropped. Orthonormality in $v$ and the absence
-of a constant are therefore properties of the basis, so $\bar q_{0} = \bar q_{1} = 0$ and
-$\langle q_{j}, q_{k}\rangle = \delta_{jk}$ hold identically and are not imposed. Eq.~(11)
-lists four gauge conditions; two of them, $\bar q_{0} = 0$ and $\bar q_{1} = 0$, are these,
-so the code imposes two and inherits two. One consequence: $q_{0}$ \emph{cannot} carry a
-constant, which is why the mean log rate has to live in $\xstretch$ --- Eq.~(22).
-
-\paragraph{Turning. [c] Eq.~(15) with Eq.~(9)'s condition at the anchor.}
-\code{turning\_row} is
-$[\mathbf{P}(u)_{1:K_{\psi}-1} - \mathbf{P}(0)_{1:K_{\psi}-1}]\,T$: Legendre in $u$ with the
-constant dropped, shifted to vanish at $u = 0$, then re-orthonormalized by $T$, the
-transpose-inverse of the Cholesky factor of $I + (u_{\mathrm{hi}} - u_{\mathrm{lo}})
-\mathbf{P}(0)^{\mathsf T}\mathbf{P}(0)$. $T$ is upper triangular, so mode $k$ mixes degrees
-at most $k$. Hence $\turnzero(0) = \turnone(0) = 0$ --- Eq.~(9)'s own side condition --- holds by
-construction rather than by a fitted constraint, and the basis is orthonormal in $u$,
-\emph{not} in $\arc$. That last fact is where the gauge and the basis part company, below.
-
-\section{The gauge}
-\label{sec:gauge}
-
-Eq.~(11) of the note. Four conditions for four freedoms, of which the code imposes two per
-pair and inherits the means from the bases of Section~\ref{sec:bases}.
-
-In \file{hier.stan}, \code{transformed parameters}:
-\begin{equation}
-  \tilde{\mathbf{a}} = k^{-(\alpha_{q}-\frac12+\frac12)}\mathbf{z}_{a} , \quad
-  \mathbf{a} = \frac{\tilde{\mathbf{a}}}{\lVert\tilde{\mathbf{a}}\rVert} , \quad
-  \mathbf{b} = \tilde{\mathbf{b}} - (\tilde{\mathbf{b}}\!\cdot\!\mathbf{a})\,\mathbf{a} ,
-\end{equation}
-\begin{equation}
-  \tilde{\mathbf{c}} = k^{-(\alpha_{\psi}-\frac12+\frac12)}\mathbf{z}_{c} , \quad
-  \mathbf{c} = \frac{\tilde{\mathbf{c}}}{\sqrt{\tilde{\mathbf{c}}^{\mathsf T}
-    G_{\arc}\tilde{\mathbf{c}}}} , \quad
-  \mathbf{d} = \tilde{\mathbf{d}} - (\tilde{\mathbf{d}}^{\mathsf T}G_{\arc}\mathbf{c})\,
-    \mathbf{c} .
-\end{equation}
-\paragraph{The traversal pair. [=] Eq.~(11) as written.} The code uses the plain Euclidean
-inner product on coefficients, which \emph{is} $\int fg\,\dd v$ because the basis is
-orthonormal in $v$. So $\langle q_{1},q_{1}\rangle = 1$ reads
-$\lVert\mathbf{a}\rVert = 1$, and the fits give $1.0000 \pm 0.0000$.
-
-\paragraph{The turning pair. [=] Eq.~(11), in the measure Eq.~(11) asks for.} $G_{\arc}$ is
-built by \code{turning\_gram\_s} as
-$\int \tilde P_{j}\tilde P_{k}\,\delta\cosh u\,\dd u$ over the gauge span, on its own
-two-sided rule of $200$ panels a side rather than the $m$ of the run. Because the basis is
-orthonormal in $u$ and not in $\arc$, $G_{\arc} \neq I$: measured, its eigenvalues run
-$4.55$ down to $1.65\times10^{-5}$. So $\mathbf{c}^{\mathsf T}G_{\arc}\mathbf{c} = 1$ fixes
-$\lVert\mathbf{c}\rVert$ only through its direction, and the fits give $1.353 \pm 0.213$ at
-$(12, 8)$ and $0.806 \pm 0.171$ at $(24, 16)$. $\mathbf{b}$ and $\mathbf{d}$ carry whatever
-norm the data give them, there being no parameter beside them to absorb a rescaling.
-
-\paragraph{The asymmetry this leaves.} The note argues in Section~2.3 that the turning
-product must be taken in $\arc$ and not in the expansion coordinate $u$, since a mode of
-unit $u$-norm can carry its power where $\dd\arc$ is small and the curve, an integral
-$\dd\arc$, cannot see it. The same argument applies to the traversal with $\phase$ for
-$\arc$ and $v$ for $u$ --- Eq.~(10) integrates in $\dd\phase$ --- but Eq.~(11) specifies
-that pair in $\dd v$. The two measures disagree by a factor of $45$ in Jacobian, and
-measured on the fitted mode at a single draw, $\int q_{1}^{2}\,\dd v = 1.000$ against
-$\int q_{1}^{2}\,\dd\phase = 12.6$ to $15.2$. The code follows Eq.~(11) exactly; the
-asymmetry is the note's, and is recorded here because the code is where it shows.
-
-In \file{hier\_nomode.stan} there is no $\mathbf{c}$: $\mathbf{d} = \tilde{\mathbf{d}}$, the
-turning pair has no gauge, and $\mathbf{c} = \mathbf{0}$ and $\shapeturn = 0$ are
-\code{transformed data} constants.
-
-\section{The grid}
-
-Section~5.1 of the note. \textbf{[=]} in structure, \textbf{[!]} in one constant.
-
-\file{dgsn\_grid\_tdata.stan} lays, in each of $u$ and $v$, $m$ equal panels on $[lo, 0]$ and
-$m$ on $[0, hi]$, a $J$-point Gauss--Legendre rule in each, so zero is edge $m+1$ of
-$2m+1$. Weights are stored already multiplied by their Jacobians,
-$\delta\cosh u$ and $\delta_{p}\cosh v$. \code{prefix\_from\_zero} accumulates panel
-integrals outward from zero, giving $C[m+1] = 0$ exactly; an epoch's remainder past the last
-edge is one further fresh $J$-point panel on $[e_{0}, x]$. \code{panel\_of} finds the panel
-by a comparison loop rather than \code{floor}, which Stan will not cast when the argument
-depends on parameters.
-
-\section{The likelihood}
-
-Eq.~(18) of the note, with Eq.~(17)'s flux and Eq.~(19)'s taper as a per-epoch weight on
-it. \textbf{[=]}
-
-Two functions, because two quantities are wanted.
-\code{neg2\_loglike} is the archive's errors alone and nothing else:
-\begin{equation}
-  \chi^{2} = \sum_{i} \mathcal{T}_{i}\,
-    \frac{(f_{i} - \hat f_{i})^{2}}{\sigma_{f,i}^{2}} ,
-\end{equation}
-which is no longer the objective but is kept because it is the one fit-quality number
-comparable across every run on record, and is reported as \code{lp\_sn} $= -\chi^{2}/2$
-with that meaning unchanged. \code{neg2\_loglike\_floor} is the objective, Eq.~(18) of the
-note with the fitted model error of its second variance term:
-\begin{equation}
-  -2\ln\mathcal{L} = \sum_{i} \mathcal{T}_{i}
-    \left[\frac{(f_{i} - \hat f_{i})^{2}}{V_{i}} + \ln V_{i}\right] ,
-  \qquad
-  V_{i} = \sigma_{f,i}^{2} + \bigl(0.4\ln 10\;\sigma_{b(i)} f_{i}\bigr)^{2} ,
-\end{equation}
-reported per supernova as \code{ll\_sn}, with \code{chi2\_sn} the same residuals over
-$V_{i}$ rather than $\sigma_{f,i}^{2}$. The $\ln V_{i}$ term is what bounds $\sigma_{b}$;
-dropping it sends the fit to infinite model error, and it is needed whichever flux
-$V_{i}$ is built on, since $\sigma_{b}$ is sampled either way.
-
-$\hat f_{i}$ is the predicted flux itself and $\mathcal{T}_{i}$ the taper, so an epoch
-outside the window has its \emph{contribution} suppressed rather than its expected value
-altered. In \file{hier\_common.stan} the sum is a \code{reduce\_sum} over supernovae with
-the slice width passed as \code{grainsize}; \code{partial\_sum\_floor} is a second slice
-function rather than an argument to the first, because \code{reduce\_sum} pins the
-signature and because passing a zero floor would not reproduce \code{partial\_sum} --- the
-log-determinant would survive as $\sum\ln\sigma_{f,i}^{2}$ and shift \code{lp\_\_} by a
-constant. The per-epoch fractional error reaches the function as a vector,
-$0.4\ln 10\,\sigma_{b}[\text{band}]$, so one call covers both bands.
-
-\section{The hierarchy}
-
-Section~5 of the note. The priors are its Eq.~(21) on the coefficients and the per-supernova
-statements of Section~5; Eq.~(22) is the parameterization of $\xstretch$.
-
-\begin{tabular}{llll}
-\toprule
-sampled & shape & prior & reaches the map as \\
-\midrule
-\code{w\_coef}      & $2(K_{q}{-}1) + 2(K_{\psi}{-}1)$ & see below & $\mathbf{raw} = R\,\code{w\_coef}$ \\
-\code{tau\_q}, \code{tau\_psi}       & scalar $>0$ & flat & scale of $\tilde{\mathbf{b}}, \tilde{\mathbf{d}}$ \\
-\code{alpha\_q\_m}, \code{alpha\_psi\_m} & scalar $>0$ & $\mathrm{Exp}(1)$ & $\alpha - \frac12$ \\
-\code{sigma\_g}, \code{sigma\_r}     & scalar $>0$ & flat & the scatters \\
-\code{mu\_p}, \code{mu\_psi}, \code{mu\_delta} & scalar & flat & locations \\
-\code{s\_delta}     & scalar $>0$ & flat & scale of $\Delta$ \\
-\code{s\_bar}       & scalar & $\mathcal{N}(0, 10^{2})$ & mean of $\xstretch$ \\
-\code{x\_s\_dev}    & \code{sum\_to\_zero\_vector}$[N]$ & $\mathcal{N}(0,1)$ & $\xstretch = \code{s\_bar} + \code{x\_s\_dev}$ \\
-\code{m\_peak}      & $N$ & $\mathcal{N}(m_{g}^{\mathrm{bright}}, 1)$ & $\peakmag$ \\
-\code{colr}         & $N$ & $\mathcal{N}(0,1)$ & $\colr$ \\
-\code{u\_p}         & $N$ & $\mathcal{N}(0,1)$ & $x_p = \code{mu\_p} + \code{u\_p}$ \\
-\code{u\_psi}       & $N$ & $\mathcal{N}(0,1)$ & $\shapeturn = \code{mu\_psi} + \code{u\_psi}$ \\
-\code{u\_del}       & $N$ & $\mathcal{N}(0,1)$ & $\Delta = \code{mu\_delta} + \code{s\_delta}\,\code{u\_del}$ \\
-\bottomrule
-\end{tabular}
-
-\medskip\noindent
-\code{w\_coef} is sliced, after the rotation, into
-$\mathbf{z}_{a}, \tilde{\mathbf{b}}, \mathbf{z}_{c}, \tilde{\mathbf{d}}$, with
-$\mathbf{z}_{a}, \mathbf{z}_{c}$ standard normal and
-\begin{equation}
-  \tilde b_{k} \sim \mathcal{N}\!\left(0,\;
-    \tau_{q}\,(k/\bar k_{q})^{-(\alpha_{q}-\frac12+\frac12)}\right) ,
-\end{equation}
-and likewise $\tilde{\mathbf{d}}$, where $\bar k = \exp[\overline{\ln k}]$ is the
-geometric-mean mode. So $\tau$ is the scale of a mid-range mode, and it informs only the
-centred pair: the gauge removes the scale of $\mathbf{a}$ and $\mathbf{c}$ entirely.
-
-The two simplified programs are Section~\ref{sec:nested}.
-
-\paragraph{The rotation.} $R$ is a square \code{data} matrix over the coefficient block,
-identity unless a preconditioner has been built. Since it is constant its Jacobian is
-constant, so it changes no posterior. \file{src/dgsn/stan/precondition.py} builds it as
-$R = L^{-\mathsf T}$ with $LL^{\mathsf T}$ the Fisher information
-$J^{\mathsf T}\Sigma^{-1}J$ plus the prior precision, $J$ differenced from
-\file{jacobian.stan} so that the gauge is the fit's own.
-
-\paragraph{Relabeling.} \code{generated quantities} reports the sign branches
-$\code{flip\_q} = [\int_{0}^{v_{\max}} q_{1}\,\dd v < 0]$ and
-$\code{flip\_psi} = [\turnone(\arc_{\mathrm{g}+}) < 0]$, and the relabeled
-$\mathbf{a}_{\mathrm{rel}}, \mathbf{c}_{\mathrm{rel}}, x_{p,\mathrm{rel}},
-x_{\psi,\mathrm{rel}}$. It also reports \code{lp\_sn} per supernova,
-$\arc$ at the window ends, and the tapered and clamped fractions.
-
-\section{The nested hierarchies}
-\label{sec:nested}
-
-\textbf{[0]} --- neither program is in the note. Each removes a departure mode of
-Section~2.3, and what goes with a mode is more than its term.
-
-\begin{tabular}{llll}
-\toprule
- & \file{hier.stan} & \file{hier\_nomode.stan} & \file{hier\_common.stan} \\
-\midrule
-turning, Eq.~(9)        & $-\frac{\pi}{2} + \turnzero + \shapeturn\turnone$
-                        & $-\frac{\pi}{2} + \turnzero$
-                        & $-\frac{\pi}{2} + \turnzero$ \\
-traversal, Eq.~(10)     & $\xstretch + q_{0} + x_p q_{1}$
-                        & $\xstretch + q_{0} + x_p q_{1}$
-                        & $\xstretch + q_{0}$ \\
-\code{w\_coef} length   & $2(K_{q}{-}1) + 2(K_{\psi}{-}1)$
-                        & $2(K_{q}{-}1) + (K_{\psi}{-}1)$
-                        & $(K_{q}{-}1) + (K_{\psi}{-}1)$ \\
-coefficients at $(24,16)$ & 76 & 53 & 38 \\
-sampled values, $N = 30$  & 267 & 213 & 167 \\
-per supernova           & 6 & 5 & 4 \\
-gauge conditions        & 4 on $q$, 2 on $\psi$ & 4 on $q$ & \emph{none} \\
-sign conventions        & \code{flip\_q}, \code{flip\_psi} & \code{flip\_q} & \emph{none} \\
-cost per \code{log\_prob} & $0.097$~s & $0.084$~s & $0.113$~s \\
-\bottomrule
-\end{tabular}
-
-\paragraph{How a mode is removed.} Not by setting its coefficients to zero, which the gauge
-forbids: $\mathbf{a} = \tilde{\mathbf{a}}/\lVert\tilde{\mathbf{a}}\rVert$ is undefined there.
-The mode vector and its amplitudes are held at zero as \code{transformed data} constants ---
-\code{a\_zero}, \code{c\_zero}, \code{x\_p\_zero}, \code{x\_psi\_zero} --- so they cost
-nothing per draw and no dead column reaches the output, and the shared \code{functions}
-block needs no change at all, taking the combined $\mathbf{d} + \shapeturn\mathbf{c}$ and
-$\mathbf{b} + x_p\mathbf{a}$ as it already did. The parameters that go with the mode are its
-amplitudes and their location: \code{mu\_psi} and \code{u\_psi} with $\turnone$,
-\code{mu\_p} and \code{u\_p} with $q_{1}$.
-
-\paragraph{The gauge empties.} Every condition in Eq.~(11) names a mode. $\bar q_{1} = 0$
-and $\langle q_{1},q_{1}\rangle = 1$ are conditions \emph{on} $q_{1}$;
-$\langle q_{0},q_{1}\rangle = 0$ and $\bar q_{0} = 0$ fix $q_{0}$'s component along $q_{1}$
-and its constant, and the constant is already absent from the basis. So in
-\file{hier\_common.stan} the \code{transformed parameters} block reads
-$\mathbf{b} = \tilde{\mathbf{b}}$ and $\mathbf{d} = \tilde{\mathbf{d}}$, nothing is
-normalized, and $G_{\arc}$ --- still built in \code{transformed data}, the include being
-shared --- is never used. $q_{0}$ and $\turnzero$ are functions the data determine outright,
-with no coordinate freedom left to fix.
-
-\paragraph{And so do the sign conventions.} The two freedoms of Section~2.3 are
-$(q_{1}, x_p) \mapsto (-q_{1}, -x_p)$ and $(\turnone, \shapeturn) \mapsto
-(-\turnone, -\shapeturn)$, each belonging to a mode. \file{hier\_common.stan} has neither, so
-it reports no \code{flip\_q}, no \code{flip\_psi}, and none of
-$\mathbf{a}_{\mathrm{rel}}, \mathbf{c}_{\mathrm{rel}}, x_{p,\mathrm{rel}},
-x_{\psi,\mathrm{rel}}$: every quantity it writes is already in one branch. That removes by
-construction a defect rather than a nuisance --- a relabeling read off the sign of
-$\turnone$ at one point is unstable when $\turnone$ has a node there, and such a relabeling
-contaminated \code{R-hat} on $\mathbf{c}_{\mathrm{rel}}$ in the fits that have one.
-
-\paragraph{What stays.} \code{tau\_q}, \code{alpha\_q\_m}, \code{tau\_psi} and
-\code{alpha\_psi\_m} are the prior scale and decay of $\tilde{\mathbf{b}}$ and
-$\tilde{\mathbf{d}}$ by Eq.~(21), which are $q_{0}$'s and $\turnzero$'s own expansions and
-have nothing to do with the modes. In \file{hier.stan} $\tau_{q}$ informs only the centred
-pair, the gauge having removed $\mathbf{a}$'s scale; here there is no $\mathbf{a}$ to
-remove a scale from, so $\tau_{q}$ simply is $q_{0}$'s scale.
-
-\paragraph{They are nested, and the embedding is exact.} A mode reaches the likelihood only
-through its amplitude, so a point of the simpler model is a point of the richer one with the
-new amplitudes at zero: $\mathbf{b} + x_p\mathbf{a}$ reduces to $\mathbf{b}$ whatever
-$\mathbf{a}$ is. \code{hier\_data.inits\_from\_run} does that, which makes a simpler fit's
-posterior a start for the next rung --- a point a sampler has occupied, rather than a
-template's or an optimizer's. Two cautions found in building it. The start must be taken
-from a \emph{draw}, not from the mean of the draws: the model is nonlinear, so a
-parameter-wise mean need not be a point the model fits, and on an unconverged source it is
-not, costing $21000$ nats where a draw transfers to the digit. And a source with chains in
-both sign branches must be relabeled first, in the blocks
-$\mathbf{z}_{a}, \tilde{\mathbf{b}}, \mathbf{z}_{c}, \tilde{\mathbf{d}}$ rather than in
-\code{w\_coef}: $R$ mixes \code{w\_coef}'s slots, so negating one is wrong, and a point
-built from an unrelabeled \code{w\_coef} beside a relabeled \code{mu\_p} has
-$\mathbf{a}$'s sign against $x_p$'s, which inverts the traversal.
-
-\paragraph{What removing each mode costs.} At the optimum, on thirty supernovae at
-$(24, 16)$: $-13258.5$ with both modes, $-13271.9$ without $\turnone$, $-13432.0$ without
-either. So $\turnone$ is worth $13$ nats and $q_{1}$ a further $160$ --- $q_{1}$ about twelve
-times $\turnone$, which inverts what the sampling diagnostics suggest and agrees with them:
-$\turnone$ is the badly determined mode, four informed directions of $23$ falling as
-$k^{-2.79}$, and being well determined is what makes a mode expensive to remove.
-
-\section{\file{runs/stage3-k88-n60-floor}: the program at a converged point}
-\label{sec:run1}
-
-\textbf{[0]} --- not in the note, and not a result. The note says what to fit; this says
-what one fit \emph{was}, closely enough that a later run can be checked against it instead
-of compared from memory. It is the current reference here, and it is the first fit carrying
-the model error of Eq.~(18). Everything below comes from the run's own
-\code{data.json}, CSV headers and draws; \file{docs/runs-ledger.md} carries the input
-hashes and \S\ref{sec:run1gaps} what the run does not establish --- including, this time,
-that it does not meet the $\hat R \le 1.01$ bar its predecessor met.
-
-\subsection{What was run}
-
-\begin{tabular}{@{}l l@{}}
-\toprule
-program & \file{hier\_common.stan}, \S\ref{sec:common}, with \code{free\_mean} $= 1$ \\
-orders & $K_{q} = K_{\psi} = 8$, so $\mathbf{b}$ and $\mathbf{d}$ carry seven each \\
-objects & \code{stage3\_sample(n\_per\_fifth=12)}: $60$ supernovae, $3682$ epochs \\
-likelihood & Eq.~(18) with $\sigma_{g}, \sigma_{r}$ sampled \\
-rotation & $R = I$; no preconditioner \\
-sampler & four chains, seed $1$, $500$ warmup $+\ 500$ sampling, \code{diag\_e} \\
-treedepth & \code{max\_treedepth} $= 12$, so $4095$ leapfrogs available \\
-start & \file{runs/stage3-k88-n60}, with $\sigma_{g} = \sigma_{r} = 0.05$~mag \\
-CmdStan & $2.39.0$ \\
-\bottomrule
-\end{tabular}
-
-\medskip\noindent
-The sampled coordinates number $260$: the $14$ of \code{w\_coef}, four hyperparameters,
-\code{b\_0} and \code{c\_bar}, $60$ of \code{m\_peak}, \code{mu\_delta}, the two of
-\code{sigma\_b}, and $59$ free components in each of the three
-\code{sum\_to\_zero\_vector} blocks \code{x\_s}, \code{c\_dev} and \code{d\_dev}. The CSV
-reports $778$ quantities, the rest being transformed parameters and generated quantities.
-The data are byte-identical to \file{runs/stage3-k88-n60}'s --- \code{data.json} at sha256
-\code{00e0cd556ecfd05f}\ldots\ in both --- so the comparison that runs through this section
-isolates the one term.
-
-\subsection{What converged}
-\label{sec:run1conv}
-
-\begin{tabular}{@{}l l@{}}
-\toprule
-\code{diagnose()} & no problems detected --- at its own threshold of $1.05$ \\
-$\hat R$, largest & $1.01409$, at \code{w\_coef[6]} --- a \emph{sampled} parameter \\
-$\hat R$, above $1.01$ & $62$ of $778$ quantities \\
-$\hat R$, median over all $778$ & $1.00237$ \\
-treedepth & $8$ in every one of $2000$ draws; cap $12$ \\
-leapfrogs per draw & $255.1$ \\
-divergences & $0$ of $2000$ \\
-ESS, smallest & $364$ at \code{b\_0}; median $1422$ \\
-adapted stepsize & $0.01414$ to $0.01598$ across the four chains \\
-warmup & $16967$ to $17635$ s per chain; sampling $6771$ to $6945$ s \\
-\bottomrule
-\end{tabular}
-
-\medskip\noindent
-\textbf{This does not clear the bar \file{stage3-k88-free} and \file{stage3-k88-n60}
-cleared.} Both had no quantity above $\hat R = 1.01$; this has sixty-two, and the largest
-is on a sampled parameter rather than a generated quantity. \code{diagnose()} passing means
-only that nothing exceeds $1.05$. The misses are not scattered: thirty are \code{s\_pmin}
-and nineteen \code{delta\_t}, the per-object phase quantities, with \code{mu\_delta} itself
-at $1.0113$ and ESS $535$. \S\ref{sec:run1gaps} takes this up.
-
-\paragraph{The conditioning, and how not to measure it.} Over the $260$ sampled
-coordinates the posterior correlation matrix has condition number $6.13\times10^{4}$, so
-$\sqrt{\kappa} = 248$ --- the leapfrog count a diagonal metric needs for one independent
-draw, against the $255.1$ realized. The agreement to $3$ percent is new: at
-\file{stage3-k88-n60}, $\sqrt{\kappa}$ was $1396$ against $767$ realized, over-predicting
-by $1.8\times$, and the figure was recorded there as a loose upper guide. That looseness
-was a property of a posterior whose stiffness came from a handful of over-precise objects;
-with Eq.~(18) capping how tightly any epoch can pin anything, the diagonal-metric
-argument applies and the estimate tightens. Read at three draw counts it is still falling
---- $310$ at $596$, $301$ at $646$, $248$ at $2000$ --- so $248$ is an upper bound, as
-$1396$ is for the unfloored run.
-
-Two things must be excluded or the number is meaningless. Each \code{sum\_to\_zero\_vector}
-reports $N$ components under one linear constraint, so one slot of each of \code{x\_s},
-\code{c\_dev} and \code{d\_dev} is redundant; and the transformed parameters and generated
-quantities are functions of the sampled ones. Either inclusion leaves exact zero
-eigenvalues and the computation returns a NaN rather than a large number.
-
-\paragraph{Where the stiffness went.} Squared loading over the five stiffest directions,
-out of $5.00$: \code{w\_coef} $1.33$, \code{x\_s} $0.99$, \code{c\_dev} $0.98$,
-\code{d\_dev} $0.89$, $b_{0}$ with $\bar c$ $0.54$, \code{mu\_delta} $0.26$. At
-$(K_{\psi}, K_{q}) = (24, 16)$ the coefficient block alone held $4.99$ of $5.00$ and
-$\sqrt{\kappa}$ was $4022$ in the better-conditioned of two posterior modes. Truncation
-moved most of that --- the retained block's precision is a principal submatrix of the full
-one, so by Cauchy interlacing its condition number cannot be larger --- and
-Eq.~(18) moved the rest. Stiffness spread across blocks rather than concentrated in
-one is the state a diagonal metric can handle.
-
-\code{sigma\_b} carries $0.00$ of those five directions, and \code{m\_peak} likewise. That
-\code{sigma\_b} adds no stiffness is the design claim of Eq.~(18) measured rather
-than asserted: because $V$ rides on the observed $f$ and not on $\hat f$, $\sum \ln V$
-depends on $\sigma_{g}, \sigma_{r}$ alone and couples to no geometric coordinate.
-
-\paragraph{A treedepth of exactly $8$ in every draw is not a cap.} Every draw also spends
-exactly $2^{8} - 1 = 255$ leapfrogs, which is the signature of a depth cap and was read as
-one here before \file{runs/stage3-k88-n60} settled it: that run occupied depths $9$ and
-$10$ and \emph{nothing else} across $2000$ draws. Once the stepsize is frozen after warmup
-this model's depth concentrates in one or two bins, and \code{n\_leapfrog\_\_} is exactly
-$2^{d} - 1$ in $100$ percent of this run's draws and $82$ to $84$ percent of the unfloored
-run's, so it carries nothing beyond the depth. The cap is $12$ and the largest depth drawn
-is $8$: four doublings of headroom.
-
-\subsection{What it measured}
-
-\begin{tabular}{@{}l l@{}}
-\toprule
-$\sigma_{g}$ & $0.0469 \pm 0.0014$~mag \\
-$\sigma_{r}$ & $0.0679 \pm 0.0014$~mag --- $45$ percent larger than $g$ \\
-$\sum_{n}\ln\mathcal{L}_{n}$ under Eq.~(18) & $-32464.285$ at the mean, $-32429.159$ at the best draw \\
-$\chi^{2}$ per epoch on $V$ & $1.1089$ over $3682$ epochs; median object $1.035$, largest $2.733$ \\
-$\chi^{2}$ per epoch on archive errors alone & $40.538$, against $17.716$ unfloored \\
-$\langle\Delta\rangle$ & $+0.4345 \pm 0.1979$ d \\
-spread of $\Delta$ over the sixty & $0.3460$ d, per-object means in $[-0.551, +0.947]$ \\
-$\bar c$ & $+0.0922 \pm 0.0065$ mag \\
-$b_{0}$ & $-7.768 \pm 0.142$ \\
-$\tau_{q}$, $\tau_{\psi}$ & $0.904 \pm 0.343$, $2.203 \pm 0.785$ \\
-$\alpha_{q}$, $\alpha_{\psi}$ & $1.665 \pm 0.668$, $0.910 \pm 0.306$; neither against its $\tfrac12$ floor \\
-$\curv(0)$ & $+52.71 \pm 5.39$, so Eq.~(6) holds in every draw \\
-tapered, clamped & $0$ and $0$ in every draw \\
-\bottomrule
-\end{tabular}
-
-\paragraph{What the two scalars fixed.} Eq.~(18) was added because the misfit in
-\file{runs/stage3-k88-n60} tracked how well each supernova was \emph{observed} rather than
-anything about the supernova --- model error being absorbed by whichever objects carried
-the smallest error bars, which is the one thing a $\chi^{2}$ in native flux cannot report
-as a problem. Spearman's correlation of $\chi^{2}$ per epoch, over all $2000$ draws:
-
-\medskip
-\begin{tabular}{@{}l r r@{}}
-\toprule
-against & \file{k88-n60} & this run \\
-\midrule
-peak signal-to-noise & $+0.862$ & $-0.086$ \\
-median $\sigma_{f}/f$ & $-0.797$ & $+0.134$ \\
-number of epochs & $+0.316$ & $+0.004$ \\
-\bottomrule
-\end{tabular}
-
-\medskip\noindent
-The dependence is not reduced, it is absent. The single clearest case is ZTF18aasdted:
-$222$ epochs, peak signal-to-noise $1549$, and $29$ percent of the unfloored run's entire
-$\chi^{2}$ on its own. Here it sits at $1.396$ per epoch on $V$ --- an ordinary object ---
-while still reading $420.7$ on its archive errors, which is the model error made visible
-instead of made load-bearing. The five worst objects on $V$ now carry $10$ to $33$ epochs
-each, so what remains is sparsely observed rather than precisely observed, and only five of
-sixty exceed $2.0$.
-
-\paragraph{The archive $\chi^{2}$ rose, and that was predicted wrongly here once.} Walking
-a \emph{fixed} floor through the unfloored posterior gave $9.87$ per epoch at $0.01$~mag
-and $6.36$ at $0.02$, from which the archive figure was expected to fall. It rose to
-$40.538$. That scan held the geometry fixed and only reweighted existing residuals; once
-the geometry is free it moves away from the objects that had been over-weighted, and their
-archive residuals grow. The scan priced the reweighting, not the refit.
-
-\paragraph{$\langle\Delta\rangle$ against the archive's own timing, now the other way
-round.} $\Delta$ and $t_{0}$ are both observer-frame days, \eqref{eq:cphase} subtracting
-one from the other before the redshift divides, so they compare directly. At thirty objects
-without the floor the fit located each phase origin to a posterior $\sigma$ of $0.108$~d
-against a \salt\ $t_{0}$ error of $0.147$~d --- a ratio of $0.80$, the fit the better of
-the two for $23$ of the $30$. Here the posterior $\sigma$ is $0.2251$~d at the median
-against $t_{0}$ errors of $0.1428$~d over the sixty: a ratio of $1.68$, and the fit is the
-better of the two for \emph{three} of sixty. The honest figure in quadrature is $0.2666$~d.
-So Eq.~(18) costs enough phase precision to reverse that comparison, and the
-light-curve fit now contributes more variance to the phase origin than the archive's
-timing does. What survives unchanged is that $\Delta$ is not absorbing the archive's noise
---- $\lvert\Delta$ deviation$\rvert$ against $t_{0}$ error correlates at $-0.088$ with
-$p = 0.51$ --- and that the posterior $\sigma$ of $\Delta$ tracks the $t_{0}$ error
-strongly, here $+0.917$ with $p < 10^{-24}$, neither entering the other's calculation and
-both being set by how densely the object is sampled near maximum.
-
-\paragraph{The thirty-object companion, and the price of $\langle\Delta\rangle = 0$.}
-\file{runs/stage3-k88-dzero} is \file{runs/stage3-k88-free}'s configuration --- thirty
-objects, no model error --- with \code{free\_mean} $= 0$ and nothing else changed. It
-converges. The constraint costs $8.9$ nats of $\sum_{n}\ln\mathcal{L}_{n}$ at the best draw
-and $6.6$ at the mean, and buys no mixing: both arms realize a treedepth of $8$, with
-$\sqrt{\kappa}$ of $91$ against $119$, so the coordinate is worth its $31$ percent of
-conditioning. That figure replaces the $1.96$ nats this tree quoted until 2026-11-02, which
-came from comparing two programs that both sampled a free mean. It has not been remeasured
-under Eq.~(18), and the $4.6\times$ widening of $\langle\Delta\rangle$'s posterior
-here is reason to expect it to change.
-
-\subsection{What the orders resolve}
-\label{sec:run1res}
-
-\textbf{These figures are \file{runs/stage3-k88-free}'s}, measured over thirty objects
-under the likelihood before Eq.~(18) added the model error. They are kept here because they
-are a statement about the bases rather than about a run: the resolution tables are
-properties of $K_{q}$ and $K_{\psi}$ alone, and the likelihood gains rank optima of a
-target that the orders, not the error model, control. Nothing in them has been remeasured
-at sixty objects or with $\sigma_{g}, \sigma_{r}$ sampled.
-
-Neither $K$ translates into a phase resolution directly. Both expansions are Legendre, but
-in the compressed coordinates of \eqref{eq:ccoords}: the traversal in
-$v = \asinh(\phase/\delta_{p})$ with $\delta_{p} = 1$~d, and the turning in
-$u = \asinh(\arc/\delta)$ with $\delta = 5\times10^{-3}$~mag, which is not a time at all.
-Below, the finest feature an order can carry is taken as the half wavelength of its
-highest retained mode --- the spacing between consecutive zeros, within which the mode
-completes half an oscillation. The bases are \file{forward.stan}'s own \code{Xv} and
-\code{Xu} at a grid of $4001$ points, and $\arc(\phase)$ likewise its \code{s\_of\_p}, so
-the turning's arclength scale is carried into phase by the traversal the fit actually has,
-at the object sitting at the sample-median $x_{s} + b_{0}P_{0} = -2.83$.
-
-\begin{tabular}{@{}r r r l@{}}
-\toprule
-$K_{q}$ & modes & at $\phase = 0$ & across the window \\
-\midrule
- 8 &  7 & $2.031$~d & $2.031$ to $20.931$~d \\
-12 & 11 & $1.173$~d & $1.173$ to $13.443$~d \\
-16 & 15 & $0.847$~d & $0.847$ to $10.641$~d \\
-20 & 19 & $0.670$~d & $0.670$ to $ 8.499$~d \\
-24 & 23 & $0.557$~d & $0.557$ to $ 7.035$~d \\
-\bottomrule
-\end{tabular}
-\hfill
-\begin{tabular}{@{}r r r r@{}}
-\toprule
-$K_{\psi}$ & modes & finest $\dd\arc$ & $\dd\phase$ at peak \\
-\midrule
- 8 &  7 & $0.13215$~mag & $9.88$~d \\
-12 & 11 & $0.04362$~mag & $3.26$~d \\
-16 & 15 & $0.02444$~mag & $1.83$~d \\
-20 & 19 & $0.01709$~mag & $1.28$~d \\
-24 & 23 & $0.01306$~mag & $0.98$~d \\
-\bottomrule
-\end{tabular}
-
-\medskip\noindent
-The traversal is ten times finer at the anchor than in the wings, which is what
-\eqref{eq:ccoords} is for. The turning column converts at this object's own
-$\dd\arc/\dd\phase = 0.0134$~mag\,d$^{-1}$ at the anchor.
-
-\paragraph{Why $K_{\psi}$ is the lever.} At $(8,8)$ the traversal already resolves $2.0$~d
-while the turning resolves $9.9$~d, five times coarser: the binding constraint is the
-turning, and traversal modes refine something that was never the bottleneck. Optimising
-from \file{runs/stage3-k88-free}'s own best draw --- padding the new modes with zeros,
-which is exact to $5\times10^{-12}$ --- prices that directly in
-$\sum_{n}\ln\mathcal{L}_{n}$ over the thirty:
+\end{center}
+
+The launchers \src{run_recipe2.py} and \src{run_gri_r.py} in the Mac's
+\src{runs/conv-out} select the following inputs under
+\src{jax/seeds/conv}. These are \src{n73gr/data-gr-w2.json},
+\src{n73x/data-xgq1n-rc.json}, and \src{n73ba/data-gri-bwr-rc.json},
+respectively.
+
+\section{Data sample selection}
+
+\paragraph{Object selection.}
+The pilot required the ZTF DR2 \src{snia-cosmo} classification,
+\(z<0.05\), both catalogue quality flags equal to one, and at least
+five good detections in each of \(g\) and \(r\). For this catalogue-level
+count, a detection must have signal-to-noise above five and fall within
+\([-15,40]\) rest-frame days of catalogue \(t_0\). Eligible objects
+also had a \(g\) or \(r\) likelihood epoch before catalogue \(t_0\).
+The pilot draw was stratified by catalogue SALT2 \(x_1\).
+The final cut required a good \(g\) or \(r\) epoch with signal-to-noise
+above three between \(+15\) and \(+30\) rest-frame days after
+catalogue \(t_0\). The 73 retained object IDs are the same, in the same
+order, in the \src{names.json} file alongside each run input.
+
+\paragraph{Band coverage.}
+All three runs use the same 2,112 \(g\) and 3,112 \(r\) exposures.
+The three-band run also uses 202 \(i\) exposures from 24 of the same
+73 objects, for a total of 5,426 exposures. The other 49 objects
+contribute their \(g\) and \(r\) exposures to the three-band fit.
+
+\paragraph{Likelihood epochs.}
+
+The likelihood uses the published baseline-corrected ZTF DR2 fluxes and
+uncertainties at zero point 30. The epoch builder requires
+\(\mathrm{flag}\mathbin{\&}31=0\), excludes exposures used to estimate the
+baseline, and retains the requested bands in
 \[
-\begin{array}{llr}
-\text{at } K_{q} = 8, & K_{\psi}: 8 \to 12 \ (4 \text{ modes}) & +758.4 \text{ nats} \\
-                      & K_{\psi}: 8 \to 16 \ (8 \text{ modes}) & +1272.9 \\
-\text{at } K_{\psi} = 8, & K_{q}: 8 \to 12 \ (4 \text{ modes}) & +170.8 \\
-                      & K_{q}: 8 \to 16 \ (8 \text{ modes}) & +247.3
-\end{array}
+ -15 \leq \frac{t-t_{{\rm ref},n}}{1+z_n} \leq 40
+ \qquad\text{(rest-frame days)}.
 \]
-$189.6$ nats a mode against $42.7$, a factor of $4.4$, and at a fixed budget of
-coefficients the split follows: at $22$, $(K_{q},K_{\psi}) = (8,16)$ reaches $-4429.4$
-against $(16,8)$'s $-5455.0$ and $(12,12)$'s $-4797.8$. Spending the budget on the
-turning wins by a thousand nats over spending it on the traversal.
+It retains negative and low signal-to-noise fluxes and passes each selected
+exposure as an individual row. The relevant path is
+\src{src/dgsn/data/epochs.py} through \src{src/dgsn/stan/hier_data.py}.
 
-\paragraph{Where it stops paying, and why that number.} Raising $K_{\psi}$ at
-$K_{q} = 16$ gains $+1156.6$ nats from $8$ to $16$, then $+197.3$ to $20$ and $+52.0$ to
-$24$. Over that range the resolution goes $9.9 \to 1.8 \to 1.3 \to 1.0$~d, so the gains
-collapse as it approaches \emph{one day} --- which is the separation between the $g$ and
-$r$ maxima, the feature the turn at the anchor exists to resolve, and about the cadence
-besides. The expansion stops earning once it can resolve the sharpest thing in the data.
-This also recovers the $1680$ nats by which \file{runs/stage3-k88-free} sat behind the
-$(24,16)$ reference \file{runs/ref-k2416-eps3} on the same thirty objects and $1568$
-epochs: $(8,8) \to (16,24)$ is $+1653.3$, the residual being that the reference is an
-unconverged draw rather than an optimum.
+\paragraph{Decision record, 16 December 2026.}
+Retire same-night weighted averaging as a requirement for convergence
+and retain individual exposures. All three pilot model families reached a
+maximum global split \(\widehat R\) below 1.02 with individual exposures.
+The maxima were 1.003 for plain \(g/r\) (\src{rc73/gr2}), 1.010 for
+extended \(g/r\) (\src{n73x/r1}, 3-day offset prior), and 1.014 for
+rescaled \(g/r/i\) (\src{rc73/gri-r}). The relaxed extended \(g/r\)
+fit (\src{rc73/xgq}, 10-day offset prior) finished at 1.02034.
+The 3-day and 10-day extended fits used the same input exposures.
 
-\paragraph{The resolution is not uniform in phase, and the misfit is where it is worst.}
-$\dd\arc/\dd\phase$ is smallest at the anchor and some eight times larger by $+10$~d,
-while the $\dd\arc$ the basis resolves grows away from $\arc = 0$; carried through, the
-two give
+\paragraph{Reference times \(t_{\text{ref}}\).}
+For each supernova, we estimate \(t_{\text{ref}}\) from the observed
+photometry. We use it in place of the SALT2 date of maximum to center the
+likelihood's epoch window and set the reference for the fitted time offset.
 
-\medskip
-\begin{tabular}{@{}r r r r r r@{}}
-\toprule
-$K_{\psi}$ & $\phase \approx 0$ & $+5$~d & $+10$~d & $+20$~d & $+30$~d \\
-\midrule
-16 & $1.83$~d & $2.94$~d & $5.58$~d & $15.50$~d & --- \\
-24 & $0.98$~d & $1.84$~d & $4.08$~d & $ 7.78$~d & $15.50$~d \\
-\bottomrule
-\end{tabular}
+For these runs all three inputs use the same reference dates from
+\src{jax/seeds/conv/n73ba/t_ref.csv}. The algorithm starts with the
+brightest good \(g\) detection above signal-to-noise five that has
+another such \(g\) detection within seven rest-frame days. If no
+detection has a neighbor, it starts with the brightest eligible
+\(g\) detection. When at least three above-threshold detections lie
+within seven rest-frame days of the starting date, the algorithm
+tries an inverse-variance-weighted quadratic fit to the good \(g\)
+fluxes within six observer-frame days of that date. It adopts the
+quadratic's peak if there are observations on both sides of the
+starting date, the quadratic opens downward, and the peak is within
+the fitted time span. Otherwise it uses the starting date
+(\src{scripts/tref_rule.py}, rule v1).
 
-\medskip\noindent
-So even at $K_{\psi} = 24$ the model resolves about a day at peak and only some eight days
-by $+20$. The $r$-band secondary shoulder sits at phase $18$ to $27$, exactly where the
-resolution is worst, which is where \S\ref{sec:run1gaps} finds ZTF18abkhcwl's misfit.
-Raising the order attacks that slowly: what governs the wings is $\delta$ and the
-coordinate of \eqref{eq:ccoords}, not $K_{\psi}$.
+\section{Model}
 
-\paragraph{What these numbers are not.} A half wavelength is a convention: a feature at
-exactly that scale is representable, not well determined. The phase figures are one
-object's, at the median $x_{s}$, and $\dd\arc/\dd\phase$ varies across the sample with
-$x_{s}$, so they move object to object. And the gains above are penalized modes reached
-from a single start, so each is a lower bound on its order's maximum.
+We present five parts of the model, each with its own directed acyclic
+graph (DAG). We first define the time coordinates and the shape of the
+curve, then explain how traversal places each epoch along that curve.
+The model-flux calculation brings the curve and traversal together.
+The last part gives the likelihood for the observed flux.
 
-\subsection{What it does not establish}
-\label{sec:run1gaps}
+Each DAG shows the inputs specific to that part of the model. Dashed
+boxes identify outputs supplied by another diagram. Open circles mark free model
+parameters, and filled points mark deterministic quantities. A star
+marks terms specific to extended \(g/r\), and a dagger marks terms
+specific to \(g/r/i\).
 
-Five things, recorded because a reference point read as a result is how a wrong truncation
-order gets inherited.
+\subsection{Time coordinates}
+\label{sec:phase}
 
-\paragraph{It is not converged to this project's own bar.} \code{diagnose()} complains at
-$\hat R = 1.05$; sixty-two of $778$ quantities exceed $1.01$ and the smallest ESS is $364$.
-The misses concentrate in the per-object phase block --- thirty \code{s\_pmin}, nineteen
-\code{delta\_t} --- which is coherent with the mechanism rather than mysterious:
-Eq.~(18) caps how tightly any single epoch can pin a phase, and that cap is
-\emph{how} it flattens the stiff directions, so the same term that bought
-$5.6\times$ in $\sqrt{\kappa}$ leaves the per-object phases less determined. A longer run,
-or a reparameterisation of that block, is wanted before anything is claimed from this fit.
+We align observations of different supernovae on a common rest-frame
+phase scale with finer numerical resolution near nominal \(g\)-band
+maximum.
 
-\paragraph{The geometry moved, and nothing here says which location is right.} Against
-\file{runs/stage3-k88-n60} on identical data, $\curv(0)$ went from $+6.44 \pm 1.01$ to
-$+52.71 \pm 5.39$ --- a factor of eight --- while $b_{0}$ and $\bar c$ moved $17$ and $11$
-of the unfloored run's standard deviations. Eq.~(18) is not a cosmetic reweighting;
-it relocates the fit. $\sum_{n}\ln\mathcal{L}_{n}$ cannot adjudicate, because the two runs
-have different likelihoods, and $\sigma_{g}, \sigma_{r}$ near $0.05$ to $0.07$~mag may be
-absorbing real signal as readily as model error.
-
-\paragraph{A per-band constant absorbs phase-structured error uniformly.} A
-$\chi^{2}$ per epoch of $1.1089$ on $V$ says the error budget is now honest, not that the
-curve is right. The misfit that Eq.~(18) was built for was legible in phase --- for
-ZTF18abkhcwl the $r$ data sat above the model through phase $18$ to $27$ where the
-secondary shoulder is --- and a constant cannot distinguish that from noise. Per-epoch
-residuals as a generated quantity are what would show \emph{where} the model fails; they
-are not implemented, so the strongest statement available is that the fit is no longer
-driven by whichever supernovae happen to be best observed.
-
-\paragraph{The starts were not dispersed.} All four \code{inits} files are byte-identical
-at sha256 \code{54f24c7744d6c0a8}\ldots, so the $\hat R$ of \S\ref{sec:run1conv} measures
-dispersion of CmdStan's momentum seed and not of the starting point. The note's Section~5
-exempts a \salt-placed start from ``templates quantify systematics only'' on the ground
-that agreement between dispersed starts checks it; that check has not been run here. It
-matters because at $(24,16)$ this same program was bimodal and agreement there proved to be
-within-mode, and because at $(12,16)$ on these sixty objects four byte-identical starts
-split $58$ nats apart. This run shows no such split --- \code{lp\_\_} agrees across the four chains
-within four nats --- but that is evidence against a split, not a dispersed-start check.
-
-\paragraph{Nothing here is out of sample, and a fitted scatter makes that worse.}
-\file{src/dgsn/eval/} is empty. Every number above is in-sample, so none of them says this
-predicts better than anything else, and the note's requirements that \salt\ be strictly
-downstream and that evaluation be out of sample both remain to be re-established. Under
-Eq.~(18) this is no longer merely a gap: a fitted scatter gives the normalized
-residual unit spread at every order, so held-out $\sum (f - \hat f)^{2}/\sigma_{f}^{2}$
-stops ranking orders at all, and selection must use the held-out log score with its
-$\sum \ln V$ term, tabulating $\sigma_{g}(K), \sigma_{r}(K)$ alongside. The order study of
-\S\ref{sec:run1res} predates the term and is unaffected only because it ranks optima of a
-likelihood without it.
-
-\section{\file{hier\_common.stan} in full}
-\label{sec:common}
-
-Self-contained: this section repeats in particular what the sections above give in general,
-so that the simplest program can be read without them. Everything here is the code's, taken
-from \file{stan/hier\_common.stan} and the \code{functions} block it includes. It is the
-program of \file{runs/stage3-abox-k88-n60}, which ran it under the name
-\file{hier\_abox.stan} before it was folded in.
-
-\subsection{What the model says}
-
-Every supernova walks one curve in magnitude space at one rate profile, and differs from
-every other only in where it is placed, how fast it goes, and when. For supernova $n$
-observed at time $t$, with redshift $\zred_{n}$ known and $t_{0,n}$ the archive's \salt\
-time of $B$ maximum:
-\begin{align}
-  \phase &= \frac{t - t_{0,n} - \Delta_{n}}{1 + \zred_{n}} ,
-    \label{eq:cphase}\\
-  \deriv{\arc}{\phase} &= \exp\bigl[x_{s,n} + b_{0}P_{0} + q_{0}(\phase)\bigr] ,
-    \qquad \arc(0) = 0 ,\ \textstyle\sum_{n} x_{s,n} = 0 ,
-    \label{eq:ctrav}\\
-  \psi(\arc) &= -\frac{\pi}{2} + \turnzero(\arc) , \qquad \turnzero(0) = 0 ,
-    \label{eq:cturn}\\
-  \curve(\arc) &= \int_{0}^{\arc}\bigl(\cos\psi,\ \sin\psi\bigr)\,\dd\arc' ,
-    \qquad \curve(0) = 0 ,
-    \label{eq:ccurve}\\
-  \begin{pmatrix} \magg \\ \magr \end{pmatrix} &=
-    \curve\bigl(\arc(\phase)\bigr) + m_{g,n}^{\max}\begin{pmatrix} 1 \\ 1 \end{pmatrix}
-    + \colr_{n}\begin{pmatrix} 0 \\ -1 \end{pmatrix} ,
-    \label{eq:cmag}\\
-  \hat f &= 10^{-0.4\,(m_{b} - \zp)}\,\mathcal{T} .
-    \label{eq:cflux}
-\end{align}
-$q_{0}$ and $\turnzero$ are shared by every supernova; $m_{g,n}^{\max}, \colr_{n}, x_{s,n},
-\Delta_{n}$ are its own. $\mathcal{T}$ is the taper of \S\ref{sec:csoft}. Nothing else
-varies: there is no per-supernova freedom in the \emph{shape} of either the curve or the
-rate.
-
-\paragraph{Three conditions at the anchor, and what they buy.} $\arc(0) = 0$,
-$\turnzero(0) = 0$ and $\curve(0) = 0$ all hold at $\phase = 0$, the last of them because
-\eqref{eq:ccurve} integrates from zero. Taken together they pin the anchor completely: at
-$\phase = 0$ the arclength is zero, the curve is at the origin of the $(\magg, \magr)$
-plane in \emph{both} components, and \eqref{eq:cmag} therefore reads
-$(\magg, \magr) = (m_{g,n}^{\max},\, m_{g,n}^{\max} - \colr_{n})$. That is what makes
-$m_{g}^{\max}$ the $g$ magnitude and $\colr$ the $g-r$ colour there rather than some
-combination, and $\psi(0) = -\pi/2$ adds that the curve leaves the origin along
-$(0, -1)$, the reddening direction.
-
-\subsection{The two shared functions}
-
-Both are expanded in a basis of shifted Legendre polynomials, in a coordinate that
-compresses the wings so that resolution concentrates where each function turns sharply:
-\begin{equation}
-  v = \asinh(\phase/\delta_{p}) , \qquad u = \asinh(\arc/\delta) ,
-  \label{eq:ccoords}
-\end{equation}
-\begin{equation}
-  q_{0} = \sum_{k=1}^{K_{q}-1} b_{k}\,\tilde P_{k}(v) , \qquad
-  \turnzero = \sum_{k=1}^{K_{\psi}-1} d_{k}\,\tilde P_{k}(u) .
-  \label{eq:cbasis}
-\end{equation}
-Both bases drop the constant term, so $\bar q_{0} = 0$ and $\bar\turnzero$ is unconstrained
-only in the sense that the turning basis is shifted instead: each turning mode is
-$\tilde P_{k}(u) - \tilde P_{k}(0)$ re-orthonormalized, which makes $\turnzero(0) = 0$ hold
-identically. The traversal basis is orthonormal under $\int\!\dd v$ and the turning basis
-under $\int\!\dd u$, in both cases over the full declared interval and not over the gauge
-span.
-
-\begin{figure}[htbp]
+\begin{figure}[H]
 \centering
-\includegraphics[width=\textwidth]{traversal-coordinates}
-\caption{The two functions the population shares, each in the coordinate it is expanded
-in. \emph{Left:} the turning $\turnzero(u) = \psi + \pi/2$ of a \salt\ track at $x_{1}=0$,
-$c=0$, by \eqref{eq:cturn}, against $u = \mathrm{asinh}(\arc/\delta)$. Dash-dotted: the
-arclengths the data window reaches, $\arc \in [-4.06, +3.18]$~mag, which is
-$u \in [-7.39, +7.15]$. $\turnzero$ runs over $[-0.974, +2.556]$~rad there and is not
-monotone, doubling back twice for a total variation of $5.33$~rad. Of its range, $38\%$ is
-climbed inside $|\arc| < \delta = 5\times10^{-3}$~mag, a rise of $1.33$~rad over $1.03$~d of
-phase, $1.9\%$ of the window, which the $\mathrm{asinh}$ opens to $12\%$ of the $u$ range. Dashed: the least-squares fit at
-$K_{\psi} = 12$ and $24$, with maximum residual $0.32$ and $0.078$~rad over those
-arclengths. \emph{Right:} the log rate, which by \eqref{eq:ctrav} \emph{is}
-$x_{s} + q_{0}$, against $v$. In phase this quantity is a cusp --- $0.008$~mag/d at $+0.4$~d
-against $1.0$ a fortnight earlier, a factor of $125$ in a feature a day wide --- and in $v$ it
-is a smooth broad curve spanning $-4.85$ to $0.01$ over the data window, bottoming at
-$v \simeq 0.37$ and flattening by $v \simeq 2.7$; $x_{s}$ is the dotted line, and $q_{0}$
-oscillates about it with zero mean under $\int\dd v$. Dashed: the fit at $K_{q} = 8$ and
-$16$, whose residuals in the log over the data window have root-mean-square $0.085$ and
-$0.038$.  Produced by \file{scripts/plot\_traversal.py}.}
-\label{fig:coords}
+\begin{tikzpicture}[pilot dag]
+  \node[dag parameters] (timepars) at (2.45,5.68) {
+    \textbf{Global SN}\enspace \(\circ\,\mu_\Delta\)\\
+    \textbf{Per SN}\enspace \(\circ\,d_{{\rm dev},n}\)};
+  \node[dag point] (offset) at (7.36,5.68) {};
+  \node[dag label,right=5pt of offset] {\textbf{SN time shift \(\Delta_n\)}};
+
+  \node[dag input] (times) at (12.28,4.10) {
+    \textbf{Fixed epoch inputs}\\ \(t_j-t_{{\rm ref},n},\ z_n\)};
+  \node[dag point] (phase) at (7.36,4.10) {};
+  \node[dag label,left=5pt of phase] {\textbf{Rest-frame phase \(p_j\)}};
+
+  \node[dag input] (limits) at (12.28,2.52) {
+    \textbf{Fixed phase clamp}\\ Limits and width \(\epsilon\)};
+  \node[dag point] (clamped) at (7.36,2.52) {};
+  \node[dag label,left=5pt of clamped] {\textbf{Clamped phase \(\widehat p_j\)}};
+
+  \node[dag input] (scale) at (12.28,0.94) {
+    \textbf{Fixed time scale}\\ \(\delta_p=1\) day};
+  \node[dag point] (warped) at (7.36,0.94) {};
+  \node[dag label,left=5pt of warped] {\textbf{Traversal coordinate \(v_j\)}};
+
+  \draw[dag edge] (timepars.east) -- (offset.west);
+  \draw[dag edge] (offset) -- (phase.north);
+  \draw[dag edge] (times.west) -- (phase.east);
+  \draw[dag edge] (phase) -- (clamped.north);
+  \draw[dag edge] (limits.west) -- (clamped.east);
+  \draw[dag edge] (clamped) -- (warped.north);
+  \draw[dag edge] (scale.west) -- (warped.east);
+\end{tikzpicture}
+\caption{Time-coordinate DAG. The same \(\Delta_n\) shifts every epoch
+of supernova \(n\). The phase, clamped phase, and traversal coordinate
+are evaluated separately for each epoch. The traversal in
+Figure~\ref{fig:dag-traversal} takes \(v_j\) as input.}
+\label{fig:dag}
 \end{figure}
 
-Because the basis carries no constant, $q_{0}$ cannot absorb a shift of the log rate; the
-degree-zero term is carried outside it, by $b_{0}$. So $b_{0}P_{0}$ is the population's mean
-log rate and $q_{0}$ is its shape, exactly and by construction, while the per-supernova
-$x_{s,n}$ are deviations about that mean. Only the sum $x_{s,n} + b_{0}P_{0}$ reaches
-\eqref{eq:ctrav}, so $b_{0}$ and $x_{s}$ would trade exactly; $\sum_{n} x_{s,n} = 0$, which
-\code{sum\_to\_zero\_vector} enforces by construction, is what separates them.
+\paragraph{Shift along the time axis.}
+The reference date \(t_{{\rm ref},n}\) is the photometric estimate of
+nominal \(g\)-band maximum. The fitted offset \(\Delta_n\) lets each
+supernova slide along the time axis relative to that date. A positive
+\(\Delta_n\) moves the model's phase-zero date later to
+\(t_{{\rm ref},n}+\Delta_n\). All epochs of the same supernova shift
+together, and division by \(1+z_n\) converts observer-frame time into
+rest-frame phase:
+\[
+ p_j = \frac{t_j-t_{{\rm ref},n}-\Delta_n}{1+z_n},
+ \qquad
+ \Delta_n=\mu_\Delta+d_{{\rm dev},n},\qquad
+ \sum_n d_{{\rm dev},n}=0 .
+\]
+The deviations give individual supernovae freedom to move earlier or later.
+Because they sum to zero, \(\mu_\Delta\) is the sample-average shift.
+Its prior constrains the sample as a whole to stay near the nominal
+peak dates while allowing a common offset. The mean-curve fits use a
+zero-centered normal prior on \(\mu_\Delta\). Extended \(g/r\) uses a
+uniform prior on \([-3,3]\) observer-frame days
+(Section~\ref{sec:priors}). Phase zero locates the curve anchor
+\(s=0\). The fitted \(g\)-band maximum is read from the resulting track.
 
-\subsection{Softening}
-\label{sec:csoft}
-
-The fit slides each supernova's time axis: $\Delta_{n} = \mu_{\Delta} + \delta_{n}$ shifts
-every epoch of object $n$ in phase, and the box and wall of \S\ref{sec:csamples} let it
-reach $\pm6$~d. The modelling window is $[\phase_{\min}, \phase_{\max}] = [-20, +45]$~d and
-exceeds the selection window of Section~3, $[-15, +40]$~d, by only five days at each end,
-so a shift that large carries epochs past the edge of the window --- for twelve
-of the thirty objects early and eleven late, out to $-20.71$~d and $45.72$~d
-(\file{scripts/phase\_reach.py}). The sampler will try such shifts whether or not the fit
-settles near them, and it needs a finite, smooth answer from each one, so the model has to
-go on predicting a flux out there. Two devices arrange that, with separate jobs. The clamp
-keeps the argument of a basis inside the interval that basis is defined on, which is what
-makes a prediction exist at all: both expansions are Legendre series, which grow as a
-polynomial in their argument once it leaves the interval, and the traversal series is
-exponentiated and then integrated, so past the edge it overflows rather than merely
-degrading. The weight then lets the epoch fade out of the fit, so that an epoch the model
-can no longer represent stops pulling on the parameters, rather than being fitted against
-a prediction frozen at the edge. The fading follows phase and not arclength because phase
-is where the difficulty arises: the window says where the data are and $\Delta$ carries
-epochs across it, whereas $[\arc_{\min}, \arcmax]$ is a choice of parameterisation, and an
-epoch that lands outside it is a sign the interval is too narrow rather than a reason to
-discount a measurement.
-
-Three places, all $C^{\infty}$, with
-$\mathrm{softplus}(x,\epsilon) = \epsilon\log(1 + e^{x/\epsilon})$ and
-$\mathrm{clamp01}(w,\epsilon) = \mathrm{softplus}(w,\epsilon) - \mathrm{softplus}(w-1,\epsilon)$:
+\paragraph{Ramped phase and the Legendre interval.}
+For a coordinate \(x\) with evaluation range \([l,h]\), the code uses
 \begin{align}
-  w &= \frac{\phase - \phase_{\min}}{\phase_{\max} - \phase_{\min}} , &
-  \hat\phase &= \phase_{\min} + (\phase_{\max}-\phase_{\min})\,\mathrm{clamp01}(w,\epsilon) ,\\
-  \log\mathcal{T} &= -\left[\frac{e}{\epsilon_{t}}\right]^{2} , &
-  e &= \mathrm{softplus}(-w, \tfrac{\epsilon_{t}}{10})
-      + \mathrm{softplus}(w - 1, \tfrac{\epsilon_{t}}{10}) ,\\
-  w_{\arc} &= \frac{\arc - \arc_{\min}}{\arcmax - \arc_{\min}} , &
-  \hat\arc &= \arc_{\min} + (\arcmax - \arc_{\min})\,\mathrm{clamp01}(w_{\arc},\epsilon_{s}) .
+ w &= (x-l)/(h-l), &
+ {\rm sp}_{\epsilon}(w)&=\epsilon\log(1+\exp(w/\epsilon)),\\
+ {\rm clamp}_{[l,h],\epsilon}(x)
+   &=l+(h-l)\bigl[{\rm sp}_{\epsilon}(w)
+                 -{\rm sp}_{\epsilon}(w-1)\bigr].
 \end{align}
-$\mathcal{T}$ is a weight on the epoch's term in the likelihood below, not a factor on the
-predicted flux. It is evaluated at the \emph{unclamped} $w$, so it measures how far outside
-the window the epoch lies rather than where the clamp put it, and it falls by $e^{-1}$ at
-$\epsilon_{t}$ outside and to nothing by $2\epsilon_{t}$ --- a turn-off scale of $1.3$~d on
-the $65$~d window.
+The main purpose of the ramp is to keep the traversal inside the finite
+interval on which its Legendre basis is defined and normalized. A fitted
+time shift can move \(p_j\) outside the model's phase range even for an
+epoch selected by the data window. The code therefore evaluates the
+traversal at \(\widehat p_j={\rm clamp}_{[-20,45],\epsilon}(p_j)\), in
+rest-frame days. After the \(\operatorname{asinh}\) transform, this
+keeps the upper integration limit \(v_j\) inside the Legendre and
+quadrature interval
+\[
+ [v_{\rm lo},v_{\rm hi}]
+ = \bigl[\operatorname{asinh}(-20\,{\rm d}/\delta_p),\
+          \operatorname{asinh}(45\,{\rm d}/\delta_p)\bigr].
+\]
+Outside the normalization interval, high-degree Legendre terms can grow
+rapidly. The traversal exponentiates their expansion, so extrapolation
+can produce large changes in the traversal rate.
 
-The distinction matters because the two are not interchangeable. Tapering $\hat f$ drives
-the prediction to zero, so an epoch leaving the window contributes its whole measured flux
-as a residual: a penalty, parameter-independent and without gradient, and in the
-partial-taper zone an instruction to predict a fraction of the true flux which the
-placement parameters then absorb. Tapering the weight lets the epoch stop contributing
-instead. The restoring force that the penalty used to supply now rests on
-$\mu_{\Delta} \in [-3, 3]$ and the wall on its deviations, which do not bind before the
-window for every object: for sixteen of the thirty the window is crossed first, by
-$0.75$~d at the earliest, so there the weight and not the bound is what meets a departing
-epoch, while for the other fourteen the bound is reached before the window is.
+The difference of the two softplus ramps is approximately the identity
+well inside the interval and approaches either endpoint smoothly as
+\(p_j\) moves beyond it. The smooth transition keeps the derivative
+continuous as the fitted shift moves an epoch across a bound. For
+\(\epsilon=10^{-3}\), the transition scale is \(0.065\) rest-frame days.
+Data preparation fixes the likelihood epoch set before sampling. All
+selected epochs have weight one in the pilot (\(\texttt{eps\_t}=0\)).
+SALT2 quantities can supply starting placements.
 
-The two clamps keep $\hat\phase$ and $\hat\arc$ inside the intervals the bases are defined
-on, which is a separate job and still necessary --- a Legendre series evaluated outside its
-interval diverges. But a clamp also moves the point the prediction is evaluated at, and
-$\mathrm{clamp01}$ is symmetric about the edge, so it is half engaged there and at
-$\epsilon = 10^{-2}$ still displaced an epoch two days inside by $0.028$~d, where the
-weight is exactly one. At $\epsilon = 10^{-3}$ that displacement is $2.7\times10^{-15}$~d,
-which is zero in double precision, and $1.4\times10^{-8}$~d one day inside. Inside the
-window, then, the prediction is not modified at all; outside it the displacement is the
-excursion itself --- $1.000$~d at one day out, where the weight is $0.553$ --- so the two
-devices separate cleanly, the clamp supplying a finite prediction and the weight alone
-deciding how much that epoch counts. The argument is the one Section~4 of the note already makes for
-$\epsilon_{\arc}$ --- the clamp bites only on draws that are already wrong, so its
-smoothing need not be gentle --- and the phase window is padded five days at each end,
-proportionally more than the arclength interval.
+\paragraph{Resolution near maximum.}
+The traversal uses \(v_j=\operatorname{asinh}(\widehat p_j/\delta_p)\),
+with \(\delta_p=1\) day. The slope of this map is
+\(1/\sqrt{\widehat p_j^{\,2}+\delta_p^2}\), greatest near phase zero.
+An interval of a given duration therefore spans more of the \(v\) axis
+near the anchor than in the wings of the light curve. This gives the
+traversal basis and quadrature more resolution near the nominal maximum,
+where the light curve can bend rapidly.
 
-\subsection{Quadrature}
+\subsection{Curve geometry and tangent field}
+\label{sec:curve-geometry}
 
-Both integrals, \eqref{eq:ctrav} and \eqref{eq:ccurve}, are taken by two-sided composite
-Gauss--Legendre in the expansion coordinate: $m$ equal panels on $[lo, 0]$ and $m$ on
-$[0, hi]$, $J$ points in each, so that zero is a panel edge and $\arc(0) = 0$,
-$\curve(0) = 0$ hold by construction of the prefix table rather than up to a partial panel.
-The change of variable carries its Jacobian,
-\begin{equation}
-  \dd\phase = \delta_{p}\cosh v\,\dd v , \qquad \dd\arc = \delta\cosh u\,\dd u ,
-\end{equation}
-and the stored weights are already multiplied by it. Panel integrals are summed once per
-draw into a prefix table from zero outward; an epoch's remainder past its last edge is one
-further fresh $J$-point panel. The panel index is found by a comparison loop, \code{floor}
-not being castable to an integer in Stan when its argument depends on parameters.
+The curve model defines the path a supernova follows in magnitude
+space by specifying its tangent direction as a function of arclength.
+In the \(g/r\) fits the path lies in the \((g,r)\) plane, and a single
+angle specifies the tangent. In the \(g/r/i\) fit the path lies in
+three-dimensional \((g,r,i)\) magnitude space, so changes in all
+three magnitudes contribute to arclength. A Bishop frame transports
+the tangent and its two normal directions along the shared curve.
 
-\begin{figure}[htbp]
+\begin{figure}[H]
 \centering
-\includegraphics[width=0.86\textwidth]{traversal-quadrature}
-\caption{The integrand of \eqref{eq:ctrav} as the rule meets it, and where the nodes fall.
-Laying the panels in $v$ puts $16$ of the $80$ nodes in the two either side of zero --- one
-per $0.11$ in $v$, which near the anchor is one per $0.11$~d, where the feature of
-Figure~\ref{fig:coords} is. The same budget spread evenly in phase would give one node per
-$0.8$~d and miss it. The Jacobian $\delta_{p}\cosh v$ tilts the integrand even though the
-function of Figure~\ref{fig:coords} is nearly symmetric: it runs $0.008$ to $15.1$ over the
-data window, so the integral's weight sits at large $|v|$ while its \emph{structure} sits at
-the anchor. The leftmost panel, outside the data window, is where the integrand reaches
-$10^{3}$ and the fit departs; that failure is confined to one panel and to phases no epoch
-occupies. Produced by \file{scripts/plot\_traversal.py}.}
-\label{fig:quad}
+\begin{tikzpicture}[pilot dag]
+  \node[dag parameters] (turnpars) at (2.45,2.99) {
+    \textbf{Global SN}\\
+    \(\circ\,d_0,\ \circ\,d,\ \circ\,e_0^{\dagger},\
+      \circ\,e^{\dagger},\ \circ\,z_c^{*}\)\\
+    \textbf{Per SN}\enspace \(\circ\,x_{\psi,n}^{*}\)};
+  \node[dag input] (turnbasis) at (12.28,2.99) {
+    \textbf{Fixed curve inputs}\\
+    Turning basis and grid,\\ scale \(\delta\), and \(G_s^{*}\)};
+  \node[dag point] (tangent) at (7.36,2.99) {};
+  \node[dag label,above=4pt of tangent] {\textbf{Tangent field \(T_n\)}};
+
+  \node[dag point] (curve) at (7.36,0.90) {};
+  \node[dag label,below=4pt of curve] {
+    \textbf{Curve and tangent functions \(\gamma_n(\cdot),\ T_n(\cdot)\)}};
+
+  \draw[dag edge] (turnpars.east) -- (tangent.west);
+  \draw[dag edge] (turnbasis.west) -- (tangent.east);
+  \draw[dag edge] (tangent) -- (curve);
+\end{tikzpicture}
+\caption{Curve geometry. Integrating the tangent field from \(s=0\)
+defines the curve as a function of arclength. In extended \(g/r\),
+\(G_s\) normalizes \(z_c\) to \((c_0,c)\), and \(s_\psi\) sets the
+prior scale of \(x_{\psi,n}\).}
+\label{fig:dag-tangent}
 \end{figure}
 
-\subsection{The likelihood}
+The unit tangent \(T_n(s)\) gives the curve's direction at arclength
+\(s\). The curve is anchored at the origin and obtained by integration,
+\[
+ \gamma_n(s)=\int_0^s T_n(s')\,\dd s'.
+\]
+The turning model uses the coordinate \(u=\operatorname{asinh}(s/\delta)\),
+with scale \(\delta\). The turning row \(P(u)\) uses the Legendre
+polynomials of degree one and higher. Each polynomial is shifted by
+its value at \(u=0\), and the resulting basis is orthonormalized in
+\(\dd u\). The curve and tangent functions are inputs to the model-flux
+calculation in Section~\ref{sec:model-flux}.
 
-In native flux, with the taper of \S\ref{sec:csoft} as a per-epoch weight. This is the
-note's Eq.~(18) as \code{neg2\_loglike\_floor} computes it:
-\begin{equation}
-  -2\ln\mathcal{L} = \sum_{i} \mathcal{T}_{i}
-    \left[\frac{(f_{i} - \hat f_{i})^{2}}{V_{i}} + \ln V_{i}\right] ,
-  \qquad
-  V_{i} = \sigma_{f,i}^{2} + \bigl(0.4\ln 10\;\sigma_{b(i)}\,f_{i}\bigr)^{2} .
-  \label{eq:clike}
-\end{equation}
-The variance is the archive's error in quadrature with a fitted model error: $\sigma_{b}$ is
-one scalar per band, in magnitudes, \code{sigma\_b[1]} for $g$ and \code{sigma\_b[2]} for
-$r$ as \code{band} indexes them, and $0.4\ln 10 = \ln 10/2.5$ converts a magnitude error to
-the fractional flux error $\dd f/f$. It is not measurement error --- \code{sig\_f} already
-carries the sky and the source --- but the gap between the model curve and the supernova's
-own, fitted because its size is not known.
+\paragraph{Plain \(g/r\).}
+For \(T=(\cos\psi,\sin\psi)\), the shared angle is
+\(\psi=-\pi/2+d_0+P(u)d\). The soft prior on \(d_0\) favors an initial
+tangent with a small \(g\) component. The data and the prior locate the
+anchor time \(t_{{\rm ref},n}+\Delta_n\). The fitted \(g\)-band maximum is
+found from the curve as a separate quantity.
 
-Three properties of \eqref{eq:clike} are worth separating, because each is a choice the code
-makes explicitly. $V_{i}$ rides on the \emph{observed} $f_{i}$ and not on $\hat f_{i}$, so
-it is data but for one scalar per band and $\ln V_{i}$ couples to no coordinate of the
-geometry. The $\sum\ln V_{i}$ is not optional: a larger $\sigma_{b}$ always reduces the
-first term, so without the log-determinant a fitted $\sigma_{b}$ runs to infinity. And the
-weight $\mathcal{T}_{i}$ multiplies the whole bracket, log-determinant included, so an epoch
-leaving the window stops contributing both terms rather than keeping a prior-like residue.
+\paragraph{Extended \(g/r\).}
+The global planar curve is defined by the tangent angle
+\(\psi_{\rm mean}(u)=-\pi/2+d_0+P(u)d\).
+The model allows each supernova to perturb that global curve through
+its own turning amplitude \(x_{\psi,n}\).
+With departure mode \(\psi_{\rm dep}(u)=c_0+P(u)c\), its tangent angle is
+\[
+ \psi_n(u)=\psi_{\rm mean}(u)+x_{\psi,n}\psi_{\rm dep}(u).
+\]
+The amplitude changes both the turning along the track and its
+orientation at the anchor. The constant part rotates the track about
+\(s=0\) by \(\alpha_n=d_0+x_{\psi,n}c_0\), with \(d_0\) fitted freely.
 
-Nothing is converted to magnitudes and negative fluxes are ordinary measurements. The sum
-is a \code{reduce\_sum} over supernovae, and $\hat f_{i}$ is the predicted flux itself, so
-an epoch outside the window has its \emph{contribution} suppressed and its expected value
-left alone.
+The same curves can be represented by shifting all turning amplitudes
+and compensating in the global curve, or by rescaling the departure
+mode and inversely rescaling the amplitudes. We fix these gauge freedoms
+by requiring the amplitudes to sum to zero and the departure mode to
+have unit norm. The Gram matrix \(G_s\) defines this norm by measuring
+the squared mode over arclength. A sign convention fixes how the mode
+and amplitudes are reported.
 
-On the draws the posterior actually visits every $\mathcal{T}_{i}$ is one:
-\code{frac\_tapered} is zero in every chain of every run on record, the earliest epoch
-over the thirty sitting at $-14.98$~d and the latest at $39.99$~d against the modelling
-window of \S\ref{sec:csoft}, and the largest $\Delta$ ever drawn being $2.43$~d with a
-largest deviation of $1.085$~d. That is a statement about the posterior and not about the support, which reaches
-$0.71$~d past $\phase_{\min}$, where the weight is $0.742$; \S\ref{sec:csoft} is written for
-the latter. Moving the taper here from the flux changed \code{lp\_\_} and all 162 gradient
-coordinates by $0.000\mathrm{e}{+}00$.
+\paragraph{\(g/r/i\).}
+A Bishop frame \(F=(T,N_1,N_2)\) is an orthonormal frame formed by the
+tangent and two normal vectors that are transported along the curve
+without rotating about the tangent. Its vectors pass smoothly through
+inflection points without flipping. The azimuth \(-\pi/2+d_0\) and
+elevation \(e_0\) set the initial tangent at the anchor. With primes
+denoting derivatives in \(u\), the frame evolves according to
+\[
+ T'=k_1N_1+k_2N_2,\qquad N_1'=-k_1T,\qquad N_2'=-k_2T,
+ \qquad k_1=(P d)',\quad k_2=(P e)' .
+\]
+The normal components \(k_1\) and \(k_2\) determine how the tangent
+turns in the two normal directions. Appendix~\ref{app:integration}
+describes how the frame and curve are evaluated numerically.
 
-\subsection{Everything the program samples}
-\label{sec:csamples}
+\subsection{Traversal through the curve}
+\label{sec:traversal}
 
-Seven quantities enter the forward map of \eqref{eq:cphase}--\eqref{eq:cflux}: the shared
-$b_{0}, \mathbf{b}, \mathbf{d}$ and, per supernova,
-$\Delta_{n}, x_{s,n}, m_{g,n}^{\max}, \colr_{n}$. Each is written below in terms of what
-\code{hier\_common.stan} actually samples, with $P_{0} = 1/\sqrt{v_{hi}-v_{lo}}$ and
-$\mathbf{raw} = R\,\code{w\_coef}$. No transformed parameter appears on the right.
+The traversal model determines how far along that curve a supernova has
+moved at a given phase, allowing the rate to differ among objects.
 
-\begin{tabular}{@{}l l p{0.46\textwidth}@{}}
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[pilot dag]
+  \node[dag carry] (handoff) at (7.36,4.35) {
+    From Figure~\ref{fig:dag}\enspace \(v_j\)};
+  \node[dag parameters] (traversalpars) at (2.45,2.75) {
+    \textbf{Global SN}\\
+    \(\circ\,b_0,\ \circ\,b,\ \circ\,z_a^{*}\)\\
+    \textbf{Per SN}\\
+    \(\circ\,x_{s,n},\ \circ\,x_{p,n}^{*}\)};
+  \node[dag input] (basis) at (12.28,2.75) {
+    \textbf{Fixed traversal inputs}\\
+    Centering row \(A\), basis and grid,\\
+    \(G_v^{*}\), scales, and arclength limits};
+  \node[dag point] (arc) at (7.36,2.75) {};
+  \node[dag label,below right=4pt and 5pt of arc] {
+    \textbf{Traversal and clamp}\\ \(s_j,\ \widehat s_j\)};
+
+  \node[dag point] (coords) at (7.36,0.78) {};
+  \node[dag label,below=4pt of coords] {
+    \textbf{Curve coordinate \(u_j\) and continuation \(r_{s,j}\)}};
+
+  \draw[dag edge] (handoff.south) -- (arc.north);
+  \draw[dag edge] (traversalpars.east) -- (arc.west);
+  \draw[dag edge] (basis.west) -- (arc.east);
+  \draw[dag edge] (arc) -- (coords);
+\end{tikzpicture}
+\caption{Traversal from phase to arclength. Integrating to \(v_j\)
+gives \(s_j\), and the arclength clamp gives \(\widehat s_j\). The
+outputs are \(u_j=\operatorname{asinh}(\widehat s_j/\delta)\) and
+\(r_{s,j}=s_j-\widehat s_j\). In extended \(g/r\), \(G_v\)
+normalizes \(z_a\) to the traversal mode \(a\).}
+\label{fig:dag-traversal}
+\end{figure}
+
+Let \(Q(v)\) be the orthonormal Legendre row with degrees
+\(1,\ldots,K_q-1\) on the model's \(v\) interval. The traversal converts
+time into distance along the track and gives each object its own rate:
+\begin{align}
+ q_n &= b + x_{p,n}a, \\
+ s_n(\widehat p)
+ &= \exp\!\left[x_{s,n}+\frac{b_0}{\sqrt{v_{\rm hi}-v_{\rm lo}}}-Aq_n\right]
+    \int_0^{\operatorname{asinh}(\widehat p/\delta_p)}
+      \exp[Q(v)q_n]\,\delta_p\cosh v\,\dd v .
+\end{align}
+Both mean-curve fits use \(q_n=b\). The sum-to-zero constraint on \(x_s\)
+lets \(b_0\) carry the shared constant log rate. The row \(A\) is
+\(Q(0)+\overline Q\), where \(\overline Q\) averages, across the input epochs,
+the path average of \(Q(v)-Q(0)\) from zero to each epoch's clamped \(v\)
+at \(\Delta_n=0\). The path weights are proportional to \(\cosh v\,\dd v\).
+Thus the subtraction is computed once from the input. See
+\src{traversal_qbar} and \src{arclength_mean} in
+\src{stan/dgsn_functions.stan} and the corresponding JAX data builders.
+
+In extended \(g/r\), the traversal amplitudes sum to zero and the
+departure mode is normalized by \(a^{\mathsf T}G_v a=1\).
+Here \(G_v\) is the Gram matrix of \(Q-A\) in \(\dd v\) over the
+modelling interval. The raw vector \(z_a\), padded with zeros if needed,
+is divided by its \(G_v\) norm to obtain \(a\).
+Appendix~\ref{app:integration} gives the integration rule and basis
+orders used in the pilot.
+
+The traversal gives \(s_j=s_n(\widehat p_j)\). Applying the same soft
+clamp on \([s_{\min},s_{\max}]\) gives \(\widehat s_j\), and
+\(u_j=\operatorname{asinh}(\widehat s_j/\delta)\) gives the coordinate
+used to evaluate the turning basis and track. The transition scale is
+\(0.009\) mag in the two-band fits and \(0.013\) mag in the three-band
+fit, using \(\epsilon_s=10^{-3}\).
+The signed continuation distance is \(r_{s,j}=s_j-\widehat s_j\).
+The traversal supplies \(u_j\) and \(r_{s,j}\) to the model-flux
+calculation in Section~\ref{sec:model-flux}.
+
+\begin{center}
+\begin{tabular}{lcc}
 \toprule
- & $=$ & \code{parameters} declaration, and prior \\
+Fit & Arclength scale \(\delta\) (mag) & Turning interval (mag) \\
 \midrule
-$m_{g,n}^{\max}$ & \code{m\_peak}$[n]$
-                 & \code{vector<lower=5, upper=30>[N\_sn]}, flat \\[2pt]
-$\Delta_{n}$     & \code{mu\_delta} $+$ \code{d\_dev}$[n]$
-                 & \code{vector<lower=-3, upper=3>[free\_mean]}, flat, and
-                   \code{sum\_to\_zero\_vector[N\_sn]}, flat, walled at $\pm 3$ \\[2pt]
-$x_{s,n}$        & \code{x\_s}$[n]$
-                 & \code{sum\_to\_zero\_vector[N\_sn]}, flat, walled at $\pm 20$ \\[2pt]
-$\colr_{n}$      & \code{c\_bar} $+$ \code{c\_dev}$[n]$
-                 & \code{real<lower=-5, upper=5>}, flat, and
-                   \code{sum\_to\_zero\_vector[N\_sn]}, \textbf{no prior} \\
-$b_{0}$          & \code{b\_0}
-                 & \code{real<lower = -20 * sqrt(vhi - vlo),} \code{upper = 10 * sqrt(vhi - vlo)>}, flat \\[2pt]
-$\mathbf{b}$     & $\mathbf{raw}_{1:K_{q}-1}$
-                 & \code{vector[(Kq - 1) + (Kpsi - 1)] w\_coef}, Eq.~(21) below \\[2pt]
-$\mathbf{d}$     & $\mathbf{raw}_{K_{q}:K_{q}+K_{\psi}-2}$
-                 & the same \code{w\_coef}, Eq.~(21) below \\[2pt]
+Plain \(g/r\) & \(0.05\) & \([-4.5,4.5]\) \\
+Extended \(g/r\) & \(0.005\) & \([-4.5,4.5]\) \\
+\(g/r/i\) & \(0.05\) & \([-6.5,6.5]\) \\
 \bottomrule
 \end{tabular}
+\end{center}
 
-\medskip\noindent
-Three remarks on the middle column. Only the sum $x_{s,n} + b_{0}P_{0}$ reaches
-\eqref{eq:ctrav}, which is the exact gauge of the paragraph below and the reason $\xstretch$
-alone is a departure from a rate and not a rate. $R$ is a fixed
-$\bigl[(K_{q}{-}1)+(K_{\psi}{-}1)\bigr]^{2}$ matrix supplied as \code{data}, the identity
-unless a preconditioner has been built; being constant its Jacobian is constant, so it
-changes no posterior, and a rotation built at one $(K_{\psi}, K_{q})$ cannot be reused at
-another because its dimension is fixed by the basis it was measured in. And
-\code{transformed parameters} holds only the eight intermediates the table implies ---
-\code{mu\_delta}, \code{delta\_t}, \code{x\_s\_tot}, \code{colr}, \code{b\_til},
-\code{d\_til}, \code{b}, \code{d} --- of which
-the last two equal $\tilde{\mathbf{b}}$ and $\tilde{\mathbf{d}}$ here, the note's Eq.~(11)
-being vacuous in a program whose every gauge condition names a departure mode.
-
-\medskip\noindent
-Six further values are sampled beside the seven. Four are hyperparameters that reach the
-model only through the prior on $\tilde{\mathbf{b}}$ and $\tilde{\mathbf{d}}$:
-\code{tau\_q} and \code{tau\_psi}, both \code{real<lower=0>} under a half-normal of scale
-$10$, and \code{alpha\_q\_m} and \code{alpha\_psi\_m}, both
-\code{real<lower=0, upper=8>} and \emph{flat on that box}, being $\alpha - \frac12$ of
-\eqref{eq:ccoef}. The half-normal on $\tau$
-is a tail bound rather than a fit to the observed amplitudes: flat on $(0,\infty)$ leaves
-nothing to bound $\tau$'s excursions, and holding $\tau$ as data stiffens the scale, so the
-curved tail is the interpolation between them. The two $\alpha$ carry no density of their
-own at all. Their lower bound is \eqref{eq:ccoef}'s own condition $\alpha > \tfrac12$
-written as a constraint, and their upper bound exists only so that the flat prior is
-proper: it is never approached, the largest draw of \file{runs/stage3-abox-k88-n60} being
-$\alpha_{q} = 5.00$ and $\alpha_{\psi} = 3.12$ against a ceiling of $8.5$. A decaying
-density on $\alpha$ would not be a tail bound but a preference, and it acts: under
-$\mathrm{Exp}(1)$ on \code{alpha\_m} the same data, orders and start return
-$\alpha_{q} = 1.665 \pm 0.668$ and $\alpha_{\psi} = 0.910 \pm 0.306$, which is lower by
-$0.77$ and $0.41$ of a posterior standard deviation than the $2.198 \pm 0.725$ and
-$1.047 \pm 0.366$ the flat box returns. That shift is the whole of its effect: it moves no
-other quantity in the model by more than $0.16\sigma$. The other two are \code{sigma\_b}, a
-\code{vector<lower=0>[2]} under a half-normal of scale $0.1$~mag, which does \emph{not}
-reach the forward map at all: it enters \eqref{eq:clike} only, through $V_{i}$.
-
-So the prior is flat or absent on every placement parameter, and informative on exactly
-three things --- the two basis coefficient vectors through \eqref{eq:ccoef}, the two scales
-$\tau_{q}$ and $\tau_{\psi}$, and $\sigma_{b}$. The two decay exponents are sampled but not
-informed: they are bounded and otherwise flat. The paragraphs after \eqref{eq:ccoef} say what each
-bound is for and why \code{c\_dev} needs none.
-
-At $K_{q} = K_{\psi} = 8$ over $60$ supernovae the \code{parameters} block is $263$ named
-values, four of them per supernova, of which Stan samples $260$: a
-\code{sum\_to\_zero\_vector[N]} is an orthogonal transform carrying $N-1$ unconstrained
-coordinates, and \code{x\_s}, \code{c\_dev} and \code{d\_dev} are three of them.
-
-\medskip\noindent
-Both coefficient vectors carry the note's Eq.~(21) at the geometric-mean pivot
-$\bar k = \exp[\overline{\ln k}]$, written here as the note writes it, on the variance:
-\begin{equation}
-  \tilde b_{k} \sim \mathcal{N}\!\left(0,\ \tau_{q}^{2}\,(k/\bar k_{q})^{-2\alpha_{q}}\right) ,
-  \qquad
-  \tilde d_{k} \sim \mathcal{N}\!\left(0,\ \tau_{\psi}^{2}\,(k/\bar k_{\psi})^{-2\alpha_{\psi}}\right) .
-  \label{eq:ccoef}
-\end{equation}
-Stan's \code{normal} takes the standard deviation, so the two statements read
-\code{tau\_q * pow(kq / kbar\_q, -(alpha\_q\_m + 0.5))} and its $\psi$ counterpart, with
-$\alpha = $ \code{alpha\_m} $+ \frac12$. The pivot is the code's and not the note's: Eq.~(21)
-is written on $k^{-2\alpha}$, so $\tau$ there is the scale at $k = 1$ and here it is the
-scale at $\bar k$, which is the same family reparameterized and makes $\tau$ and $\alpha$
-less correlated across the basis.
-
-Each of the seven in turn, with what carries it, what fixes its freedom, and what bounds
-it. Three things recur. A \emph{gauge} is a direction the likelihood is flat along, exactly
-or nearly, and is removed by a constraint. A \emph{flat tail} is the likelihood tending to a
-positive constant at infinity, and needs a bound, which a constraint does not supply. And
-naming a mean that is already identified is \emph{bookkeeping}, neither of those.
-
-\paragraph{$m_{g,n}^{\max}$, from \code{m\_peak}.} The only one of the seven with an
-\emph{exact} degeneracy, and it is already spent: predicted flux depends on $\peakmag$ and
-$\zp$ only through $\peakmag - \zp$, so pinning $\zp = 30$ fixes the gauge before the fit
-begins and no constraint appears here. One tail is flat, the faint one, where the predicted
-flux vanishes and the likelihood tends to $\exp(-\frac12\sum f^{2}/\sigma^{2})$ --- small
-but positive. The box closes it, and inherits the $\zp$ convention rather than asserting
-anything: $\peakmag = 30$ is a predicted flux of one archive unit and $\peakmag = 5$ is
-$10^{10}$, against a sample spanning $1.5\times10^{4}$ to $7.8\times10^{5}$.
-
-\paragraph{$\Delta_{n}$, from \code{mu\_delta} and \code{d\_dev}.}
-$\langle\Delta\rangle$ is not a gauge, near or exact. An earlier version of this
-paragraph had a common shift of every $\Delta$ absorbed by $q_{0}$'s reshaping; it cannot
-be, because \eqref{eq:ctrav}, \eqref{eq:cturn} and \eqref{eq:ccurve} pin
-$\arc(0) = 0$, $\psi(0) = -\pi/2$ and $\curve(0) = 0$ identically, for every
-coefficient vector. The magnitude translation a shift drags along \emph{is} absorbable,
-$(1,1)$ and $(0,-1)$ spanning the plane, but $\psi(0) = -\pi/2$ is not --- it is the
-statement that $\phase = 0$ is the critical point of $\Magg$, and the turning expansion
-admits no additive constant with which to move it. So the phase origin is welded to the
-model's own $g$-band extremum and $\Delta$ is the physical offset from $t_{0}$ there, which
-the note's Section~5 says outright: $t_{0}$ is $B$ maximum, $\tmax$ is $g$ maximum, and the
-offset is measured rather than assumed.
-
-Nor is there anywhere else for a common offset to go. \code{d\_dev} is a
-\code{sum\_to\_zero\_vector}, so with \code{free\_mean} $= 0$ the sum of \code{delta\_t}
-is exactly zero and no coordinate carries one; $b_{0}$ cannot, entering \code{x\_s\_tot}
-and hence a log \emph{rate}, which dilates the phase axis instead of translating it.
-Measured at $(8,8)$ over thirty objects with the two arms differing only in that flag, the
-constraint costs $8.9$ nats of $\sum_{n}\ln\mathcal{L}_{n}$ at the best draw and
-$\langle\Delta\rangle$ sampled freely lands $4.1$ standard deviations from zero
-(\S\ref{sec:run1}). An earlier figure of $1.96$ nats is withdrawn: it came from comparing
-two programs that both sampled a free mean. The coordinate is kept because it is physical,
-and named for a second reason that is about the sampler.
-
-A diagonal metric assigns one scale per declared coordinate. Left as a plain
-$N$-vector, every coordinate of $\Delta$ mixes the common mode with the deviations, and the
-metric has to straddle both; named, the common mode is a coordinate the metric can scale on
-its own. The three treatments have been run on the same data under this likelihood, and
-they separate cleanly by the fraction of post-warmup draws that exhaust the treedepth cap:
-$\langle\Delta\rangle = 0$ gave $100\%$ on both chains that cleared warmup, at the smallest
-stepsizes anything here has reached; a plain boxed vector gave $100\%$ on two chains of
-four; and \code{mu\_delta} with deviations gives $0\%$ on three of four, at stepsizes two to
-eight times larger. Those fractions are at $(K_{\psi}, K_{q}) = (24, 16)$ and they are a
-statement about that order, not about $\Delta$: at $(8,8)$, where the coefficient block is
-far better conditioned, both treatments converge and realize the same treedepth of $8$
-(\S\ref{sec:run1}). What the three comparisons establish is that a plain $N$-vector is
-never the right parameterization, since the metric must then straddle the common mode and
-the deviations together.
-
-Both pieces are bounded and both bounds are needed. \code{mu\_delta} takes a declared bound
-and is therefore smooth; the deviations take a wall instead, \code{sum\_to\_zero\_vector}
-admitting none. With the mean held, a hyperplane ray drives one object's epochs out of the
-phase window one way and another's the other, the softened clamp saturates, and the density
-goes flat --- $-156709.38$ at $t = 300$ and $-156709.38$ at $t = 1000$. Together the two put
-$\Delta$ in $[-6, 6]$, against a largest draw ever seen of $2.43$~d and a largest deviation
-of $1.085$~d, so neither bound is ever met; $\pm3$~d is also $8.6$ times the largest $t_{0}$
-uncertainty \ztf\ DR2 reports over the thirty.
-
-\paragraph{$x_{s,n}$, from \code{x\_s}.} With $b_{0}$ present, only $x_{s,n} + b_{0}P_{0}$
-reaches \eqref{eq:ctrav}, so the shift between them is an \emph{exact} gauge and
-$\sum_{n} x_{s,n} = 0$ removes it at no cost at all, where $\Delta$'s is only approximate
-and is confined rather than removed. The deviations
-inherit no propriety from that constraint: a ray inside the hyperplane drives one object's
-rate into the arclength clamp and another's to zero, each a constant light curve, and the
-density settles at $-2.47\times10^{5}$. Hence the wall. It is a sampling statement and not a
-declared bound because \code{stanc} rejects a bound on this type outright, and it is
-discontinuous, which costs nothing at $270$ times the realized deviation standard deviation
-of $0.073$.
-
-\paragraph{$\colr_{n}$, from \code{c\_bar} and \code{c\_dev}.} $\curve(0) = 0$ pins the
-anchor in both components, so $\colr$ \emph{is} the $g-r$ colour there and its mean is
-identified, not degenerate: the fits put it at $+0.060 \pm 0.013$ over thirty objects and
-$+0.0597 \pm 0.0032$ over a hundred. Naming $\bar c$ is therefore bookkeeping, and it is
-needed because the curve cannot absorb a mean colour --- an offset is a translation,
-\eqref{eq:cturn} expands the tangent angle, and there is no translation mode. The
-deviations are the one block in the program with no prior at all, and need none: inside the
-hyperplane some component must run to $+\infty$, which drives that object's predicted $r$
-flux up exponentially where a Gaussian-in-flux likelihood punishes it doubly exponentially.
-Walked out, the density falls through $-4.67\times10^{6}$ at $t = 3$ and
-$-2.05\times10^{12}$ at $t = 10$ to $-\infty$, and faster still on the least favourable ray
-available. Colour is the only placement direction the forward map does not clamp, and
-clamping is exactly what turns a runaway into a finite constant --- which is why this works
-here and nowhere else.
-
-\paragraph{$b_{0}$, from \code{b\_0}.} It restores the degree-zero Legendre term that
-\code{traversal\_row}'s $[2\!:\!K_{q}]$ slice drops, so that $q_{0}$ is the population's log
-rate outright rather than a shape with its mean stored elsewhere. It is held outside the
-block $R$ rotates because the same row builds $q_{1}$, whose gauge requires
-$\bar q_{1} = 0$: widening the slice would hand the departure mode a constant. It could not
-take \eqref{eq:ccoef} in any case, $(k/\bar k)^{-\alpha}$ diverging at $k = 0$. Its box is
-needed because both tails are flat --- downward the rate vanishes and the track freezes at
-the anchor, settling at $-4.83\times10^{6}$; upward it diverges, every epoch is driven into
-the arclength clamp, settling at $-2.93\times10^{6}$, the higher of the two and so the more
-reachable --- and it is written on $b_{0}P_{0}$, the mean log rate itself, so that it
-survives a change of phase window.
-
-\paragraph{$\mathbf{b}$, from \code{w\_coef} through $R$.} The first $K_{q}-1$ entries of
-$\mathbf{raw}$, carrying \eqref{eq:ccoef} with $\tau_{q}$ and $\alpha_{q}$. There is no
-gauge and no tail to bound; what there is instead is a prior that does real work, and this
-is the one place in the model where that is true. At $K_{q} = 16$ the posterior width
-reaches half the prior's by $k = 5$ and $7$ of the $15$ modes are prior-dominated, so the
-upper half of the basis is held up by \eqref{eq:ccoef} rather than by the data. That is the
-opposite of every placement prior above, which shrink by $10^{-4}$ and were removed for
-costing nothing.
-
-\paragraph{$\sigma_{b}$, from \code{sigma\_b}.} The one sampled quantity that does not enter
-the forward map: it reaches \eqref{eq:clike} alone, through $V_{i}$. There is no gauge and no
-flat tail --- upward $V_{i}$ grows and $\sum\ln V_{i}$ drives the density to zero, downward
-\eqref{eq:clike} returns to the archive's error --- so the half-normal is a tail bound and
-nothing more. Its scale of $0.1$~mag puts $95\%$ of the mass below $0.196$ and leaves $0.15$
-at $1.5\sigma$, which covers the range implied by a $\chi^{2}$ per epoch of $17.72$ against a
-median $\sigma_{f}/f$ of $0.021$ without asserting it. What makes it worth sampling rather
-than declaring is that its value is the measurement of how far the declared orders fall
-short, and therefore the quantity worth minimizing when $K_{q}$ and $K_{\psi}$ are chosen.
-
-\paragraph{$\mathbf{d}$, from the same \code{w\_coef}.} The remaining $K_{\psi}-1$ entries,
-carrying \eqref{eq:ccoef} with $\tau_{\psi}$ and $\alpha_{\psi}$. The same story and more
-of it: at $K_{\psi} = 24$ the crossover is at $k = 3$ and $10$ of the $23$ modes are
-prior-dominated. Both vectors are \emph{centred} rather than non-centred --- the data pin
-them, there being no gauge to remove their scale --- so $\tau_{q}$ and $\tau_{\psi}$ simply
-are the scales of $q_{0}$ and $\turnzero$ at a mid-range mode.
-
-\subsection{What it reports}
-
-Per draw: $\alpha_{q}$ and $\alpha_{\psi}$, being the \code{alpha\_m} of
-\eqref{eq:ccoef} plus $\frac12$; $\curv(0) = \turnzero'(0)/\delta$, the turning rate at the
-anchor; $\arc$ at both ends of the data window for every supernova, against which the
-declared interval is checked; and the fractions of epochs tapered and arclength-clamped.
-
-Three per-supernova likelihood columns are reported, and they are not interchangeable. All
-three carry the taper; they differ in the variance and in the log-determinant.
-\code{lp\_sn} is $-\frac12\sum_{i}\mathcal{T}_{i}(f_{i}-\hat f_{i})^{2}/\sigma_{f,i}^{2}$ ---
-the archive's error, no model error, no log-determinant --- and is kept with that meaning
-exactly so that figures quoted for runs made before \eqref{eq:clike} existed stay
-comparable. \code{ll\_sn} is $-\frac12$ of \eqref{eq:clike} per object, which is what the
-target actually receives. \code{chi2\_sn} is the
-goodness-of-fit on the floored variance, $\sum_{i}\mathcal{T}_{i}(f_{i}-\hat f_{i})^{2}/V_{i}$,
-which is about the object's epoch count when the model error is adequate. Only the second
-is the objective; the first is for continuity and the third for reading fit quality.
-
-No sign flags and no relabeled copies: with no departure mode there is no sign freedom to
-record.
-
-\section{The declared constants}
-\label{sec:constants}
-
-From \file{src/dgsn/stan/data.py}. The third column is what
-\file{model-definition.tex} states.
-
-\begin{tabular}{llll}
+\paragraph{Clamp usage in the pilot.}
+Across all 4,000 retained draws per model, the table counts draw--epoch
+pairs with \(p_j\) or \(s_j\) outside the relevant evaluation interval
+before applying that coordinate's clamp. The arclength is computed after
+the phase clamp. The percentages use all retained draw--epoch pairs for
+each model as the denominator.
+\begin{center}
+\begin{tabular}{lrr}
 \toprule
- & code & note & \\
+Fit & Phase outside \([-20,45]\) d & Arclength outside its interval \\
 \midrule
-$\delta$, Eq.~(14)        & $5\times10^{-3}$ mag & $3\times10^{-4}$ mag & \textcolor{red}{differs} \\
-$\delta_{p}$, Eq.~(12)    & $1.0$ d & $1.0$ d & \\
-$[\phase_{\min}, \phase_{\max}]$ & $[-20, +45]$ d & $[-20, +45]$ d & \\
-$[\arc_{\min}, \arcmax]$, Section~3 & $[-8, +8]$ mag & $[-12, +6]$ mag & \textcolor{red}{differs} \\
-gauge span, Eq.~(11)      & $[-6, +5]$ mag & $[-6, +5]$ mag & \\
-$\epsilon$                & $10^{-3}$ & $10^{-3}$ & \\
-$\epsilon_{t}$            & $0.02$ & $0.02$ & \\
-$\epsilon_{s}$            & $10^{-3}$ & $10^{-3}$ & \\
-$\zp$                     & $30$ & $30$ & \\
-$m$, Section~5.1          & $5$, so $M = 10$ & $10$, so $M = 20$ & \textcolor{red}{differs} \\
-$J$                       & $8$ & $8$ & \\
-$K_{\psi}, K_{q}$         & $24, 16$ & $24, 16$ & \\
-$\bar x_{s}$, Eq.~(22)    & kept for \file{single\_sn.stan} only & withdrawn & \\
+Plain \(g/r\) & \(12{,}266\) \((0.059\%)\) & \(325{,}460\) \((1.558\%)\) \\
+Extended \(g/r\) & \(34{,}638\) \((0.166\%)\) & \(290{,}579\) \((1.391\%)\) \\
+\(g/r/i\) & \(6{,}538\) \((0.030\%)\) & \(202{,}447\) \((0.933\%)\) \\
 \bottomrule
 \end{tabular}
+\end{center}
+The phase clamp limits some evaluations in every fit. The largest
+change in the phase coordinate was \(2.93\) rest-frame days in
+extended \(g/r\). Every retained draw in every fit contains at least
+one epoch whose arclength is outside the turning interval, so the
+tangent continuation is used throughout posterior sampling.
+These counts measure use of the clamps under the fitted models.
+Changes to posterior estimates would require a comparison fit.
 
-\section{Where one expression spans several statements}
-\label{sec:fused}
+\subsection{Model flux}
+\label{sec:model-flux}
 
-These are not divergences. They are the places where the code evaluates in one line what the
-note states in two or three, so that reading one section of the note alone can set a wrong
-expectation.
+The model evaluates the curve at each epoch, applies the supernova's
+fitted anchor magnitude and colors, and converts the predicted magnitude
+in the observed band to flux.
 
-\paragraph{The two integrals.} Eq.~(10) and Eq.~(5) are written as integrals in $\dd\phase$
-and $\dd\arc$. Eqs.~(12) and (14) give the coordinates. The Jacobians
-$\dd\phase = \delta_{p}\cosh v\,\dd v$ and $\dd\arc = \delta\cosh u\,\dd u$ appear only in
-Section~5.1, in prose, where the subject is quadrature accuracy. A reader of Section~2.3
-meets the bases and the gauge with no measure in view but $\dd v$ and $\dd u$, which is how
-the gauge asymmetry of Section~\ref{sec:gauge} survives: Section~2.3 argues carefully for
-$\dd\arc$ over $\dd u$ for the turning, specifies the traversal in $\dd v$ on the facing
-page, and the fact that Eq.~(10) carries $\delta_{p}\cosh v$ is four sections away.
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[pilot dag]
+  \node[dag carry] (curve-in) at (4.06,6.69) {
+    From Figure~\ref{fig:dag-tangent}\\ \(\gamma_n(\cdot),\ T_n(\cdot)\)};
+  \node[dag carry] (traversal-in) at (10.66,6.69) {
+    From Figure~\ref{fig:dag-traversal}\\ \(u_j,\ r_{s,j}\)};
+  \node[dag point] (displacement) at (7.36,4.75) {};
+  \node[dag label,below right=4pt and 5pt of displacement] {
+    \textbf{Epoch track displacement \(\widetilde\gamma_{nj}\)}};
+  \node[dag parameters] (placepars) at (2.45,2.86) {
+    \textbf{Global SN}\\
+    \(\circ\,\bar C_{gr},\ \circ\,\bar C_{ri}^{\dagger}\)\\
+    \textbf{Per SN}\\
+    \(\circ\,M_n,\ \circ\,c_{{\rm dev},n},\
+      \circ\,ci_{{\rm dev},n}^{\dagger}\)};
+  \node[dag input] (band) at (12.28,2.86) {
+    \textbf{Fixed epoch input}\\ Band \(b(j)\)};
+  \node[dag point] (mag) at (7.36,2.86) {};
+  \node[dag label,below right=4pt and 5pt of mag] {\textbf{Magnitude \(m_j\)}};
 
-\paragraph{Two of Eq.~(11)'s four conditions are free.} $\bar q_{0} = \bar q_{1} = 0$ hold
-because \code{traversal\_row} drops the constant Legendre term. The code imposes the other
-two. Counting four conditions suggests four things to check; there are two.
+  \node[dag input] (zp) at (12.28,0.80) {
+    \textbf{Fixed flux zero point}\\ \(ZP=30\)};
+  \node[dag point] (flux) at (7.36,0.80) {};
+  \node[dag label,below=4pt of flux] {\textbf{Model flux \(F_j\)}};
 
-\paragraph{The anchor conditions.} $\turnzero(0) = \turnone(0) = 0$ of Eq.~(9), and
-$\arc(0) = 0$ and $\curve(0) = 0$, are all structural: the first pair from the shift in
-\code{turning\_row}, the second pair from the prefix table being laid outward from zero so
-that zero is a panel edge. None is a constraint the sampler respects; all hold to rounding.
+  \draw[dag edge] (curve-in.south) -- (displacement.north west);
+  \draw[dag edge] (traversal-in.south) -- (displacement.north east);
+  \draw[dag edge] (displacement) -- (mag.north);
+  \draw[dag edge] (placepars.east) -- (mag.west);
+  \draw[dag edge] (band.west) -- (mag.east);
+  \draw[dag edge] (mag) -- (flux);
+  \draw[dag edge] (zp.west) -- (flux.east);
+\end{tikzpicture}
+\caption{Epoch-specific curve evaluation and uncalibrated model flux.
+The curve and tangent functions combine with the coordinates supplied
+by traversal to produce the track displacement. The anchor magnitude
+and colors translate this displacement in magnitude space. The
+observation's band selects a component for conversion to flux.}
+\label{fig:dag-model-flux}
+\end{figure}
 
-\section{Where the code and the note differ}
-\label{sec:differ}
+At epoch \(j\), traversal supplies \(u_j\) and the signed continuation
+distance \(r_{s,j}\). The model evaluates the curve and the tangent at
+\(\widehat s_j=\delta\sinh u_j\). The tangent gives the direction of the
+continuation, so the displacement is
+\[
+ \widetilde\gamma_{nj}=\gamma_n(\widehat s_j)+r_{s,j}T_n(\widehat s_j).
+\]
+The planar routines use the analytic tangent at \(\widehat s_j\). The
+Bishop routine uses the normalized derivative of the curve interpolant.
 
-\paragraph{Three constants.} $\delta$ is seventeen times larger than the note states, the
-arclength interval is $[-8, +8]$ rather than $[-12, +6]$, and the quadrature uses half the
-panels. The first two were changed together when the basis was re-scaled onto the data; the
-third was taken as free on an accuracy budget. All three are recorded with their
-measurements in \file{docs/model-note-backlog.md}, and none has been written back into
-Sections~2.3 or~3.
+The fitted placement parameters are the \(g\) magnitude \(M_n\) at
+\(s=0\) (stored as \src{m_peak}), and the anchor colors \(C_{gr,n}\) and,
+where \(i\) is observed, \(C_{ri,n}\). The epoch magnitudes are components
+of
+\[
+ \widetilde\gamma_{nj} +
+ (M_n,\ M_n-C_{gr,n},\ M_n-C_{gr,n}-C_{ri,n}) .
+\]
+The two-band models use the first two entries. Each color is a fitted mean
+plus sum-to-zero deviations in the subset with that color. The predicted
+uncalibrated flux is \(F_j=10^{-0.4(m_j-30)}\).
 
-\paragraph{Three programs the note does not describe.} \file{hier\_nomode.stan} removes
-$\shapeturn\turnone$ from Eq.~(9) of \file{model-definition.tex}, and
-\file{hier\_common.stan} removes $x_p q_{1}$ from Eq.~(10) as well, taking both gauges and
-both sign conventions with them --- Section~\ref{sec:nested}. \file{jacobian.stan} exists
-only to supply $J$ for the preconditioner. None is a divergence in the sense of
-contradicting the note: each is a strictly smaller model, built to measure what the note's
-own terms are worth, and the note's model is \file{hier.stan}.
+\subsection{Observed flux}
+\label{sec:observed-flux}
 
-\paragraph{One parameter the note does not describe.} The rotation $R$ is a
-reparameterization and so changes nothing inferentially, but the note's
-Section~5 does not mention it, and a reader of \file{hier.stan} meets it in the
-\code{data} block.
+The observation model describes how the predicted flux is measured,
+accounting for instrumental calibration and flux uncertainty.
 
-\paragraph{Orders in use.} The constants declare $K_{\psi}, K_{q} = 24, 16$, but every fit
-run so far has passed $(12, 8)$ or $(24, 16)$ on the command line. The note's grid over
-$K_{\psi}$ and $K_{q}$ is still outstanding.
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[pilot dag]
+  \node[dag carry] (handoff) at (3.85,6.70) {
+    From Figure~\ref{fig:dag-model-flux}\enspace \(F_j\)};
+  \node[dag parameters,text width=5.55cm] (calpars) at (3.85,4.85) {
+    \textbf{Instrumental calibration}\\
+    \(\circ\,z_{{\rm zp},h},\ \circ\,z_{{\rm off},h}\)\\
+    Fixed widths: \(\sigma_{{\rm zp},b},\ \sigma_{{\rm off},b}\)};
+  \node[dag parameters,text width=5.55cm] (scatter) at (10.88,6.70) {
+    \textbf{Band model-error floor}\enspace \(\circ\,\sigma_b\)};
+  \node[dag input,text width=5.55cm] (noise) at (10.88,4.85) {
+    \textbf{Fixed variance inputs}\\ \(f_j^{\rm plug},\ \sigma_{f,j}\)};
+
+  \node[dag point] (cal) at (3.85,2.85) {};
+  \node[dag label,below right=4pt and 5pt of cal] {\textbf{Calibrated flux \(\widehat F_j\)}};
+  \node[dag point] (var) at (10.88,2.85) {};
+  \node[dag label,below right=4pt and 5pt of var] {\textbf{Variance \(V_j\)}};
+  \node[dag observed] (obs) at (7.36,0.80) {\textbf{Observed epoch flux \(f_j\)}};
+
+  \draw[dag edge] (handoff.west) -- (0.63,6.70) |- (cal.west);
+  \draw[dag edge] (calpars.south) -- (cal.north);
+  \draw[dag edge] (scatter.east) -- (14.10,6.70) |- (var.east);
+  \draw[dag edge] (noise.south) -- (var.north);
+  \draw[dag edge] (cal) |- (obs.west);
+  \draw[dag edge] (var) |- (obs.east);
+\end{tikzpicture}
+\caption{From model flux to the observed epoch flux. The epoch's band
+and chip group select the calibration and scale. The model evaluates the
+Gaussian mixture with mean \(\widehat F_j\) and component variances
+\(V_j\) and \(100V_j\) at the observed \(f_j\). The recorded flux also
+supplies the fixed value \(f_j^{\rm plug}\) used in the variance
+calculation. The parameters for the light curve enter this diagram
+through \(F_j\).}
+\label{fig:dag-observed}
+\end{figure}
+
+\paragraph{Calibrated flux \(\widehat F_j\).}
+For each object and band, \src{src/dgsn/stan/chip_groups.py} groups the
+epochs by field and readout channel. A group with the most epochs is the
+reference. For each other group \(h\), the expected flux is
+\[
+ \widehat F_j =
+ \bigl(1+\sigma_{{\rm zp},b}z_{{\rm zp},h}\bigr)F_j
+ + \sigma_{{\rm off},b}z_{{\rm off},h} .
+\]
+Reference groups have \(\widehat F_j=F_j\). The fixed fractional widths
+in \(g,r,i\) are \(0.0261,0.0170,0.0196\) and the additive widths are
+\(584,1412,123\) in archive flux units.
+
+\paragraph{Flux variance \(V_j\).}
+The reported measurement variance and fitted band floor add in
+quadrature. With recorded flux \(f_j\), reported error \(\sigma_{f,j}\),
+and fitted scatter \(\sigma_{b(j)}\), the nominal variance is
+\[
+ V_j=\sigma_{f,j}^{\,2}
+     +\bigl(0.4\ln(10)\,\sigma_{b(j)} f_j\bigr)^2 .
+\]
+This branch gives the scatter parameter leverage on the epoch weights
+and normalization. The floor describes epoch-level discrepancies.
+
+\paragraph{Likelihood of the full DAG.}
+Each epoch contributes a two-component Gaussian mixture with a
+common calibrated mean. The broad component has one percent weight and
+ten times the nominal standard deviation. Conditional on the parameters
+and fixed variance inputs, the fitted likelihood factorizes over epochs:
+\begin{align}
+ \mathcal L_j
+ &= 0.99\,\mathcal N(f_j\mid\widehat F_j,V_j)
+     +0.01\,\mathcal N(f_j\mid\widehat F_j,100 V_j), \\
+ \mathcal L_{\rm fit}
+ &= \prod_n \prod_{j\in\mathcal E_n} \mathcal L_j ,
+\end{align}
+where \(\mathcal E_n\) is the epoch set for object \(n\).
+The Gaussian's common normalization is dropped in the Stan and JAX
+log targets. The criterion evaluated by \src{neg2_loglike_mix} holds each
+plug-in \(V_j\) input fixed while scoring its recorded flux.
+
+\subsection{Priors}
+\label{sec:priors}
+
+The priors specify the scales and allowed ranges of the model parameters.
+
+\paragraph{Common terms.}
+The band scatter \(\sigma_b\) has a half-normal prior of scale \(0.1\) mag,
+and the standardized calibration variables \(z_{{\rm zp},h}\) and
+\(z_{{\rm off},h}\) have independent standard normal terms. In all
+three fits the mean traversal coefficients and the nonconstant mean
+turning coefficients carry flat terms. The mean colors lie in
+\([-5,5]\) mag, and the constant log rate
+\(b_0/\sqrt{v_{\rm hi}-v_{\rm lo}}\) lies in \([-20,10]\).
+Terms on deviations are evaluated on their respective sum-to-zero
+subspaces.
+
+\paragraph{Mean-curve fits.}
+In both mean-curve runs the time-offset mean and deviations take
+zero-centered normal terms of scale 10 observer days. The fitted
+\(\Delta_n\) retains a hard cap supplied as \(10^6\) days. The model
+bounds \(M_n\) to \([5,30]\) and applies a normal term of width 1 mag
+centered on the magnitude of the brightest usable \(g\) detection in
+the likelihood window. The builder substitutes the sample median for a
+missing center. The \(d_0\) term is \(\mathcal N(0,0.05^2)\).
+The inputs set \src{dev_sd} to zero, dropping the normal terms on
+the stretch and \(g-r\) deviations. The \(g/r/i\) input applies a unit-width
+normal term to the \(r-i\) deviations. The mean-curve \(g/r/i\) anchor elevation \(e_0\)
+and the nonconstant Bishop coefficients in \(e\) carry flat terms.
+
+\paragraph{Extended \(g/r\).}
+In the extended \(g/r\) relaxation, the change to the input density was
+\(d_{\rm sd}=3\) to \(10\) days for the time deviations. Here
+\(\mu_\Delta\) remains uniform on \([-3,3]\) days, \(M_n\) is uniform
+on \([5,30]\), and the \(g-r\) deviations have a flat prior.
+The stretch and traversal departures each have bounds \([-20,20]\).
+The raw traversal and turning mode vectors have standard normal priors,
+and \(d_0\) carries a flat term. The turning amplitudes have
+zero-centered normal terms of scale \(s_\psi\) and a hard bound of
+\(\pm 50\). The positive scale \(s_\psi\) has a half-normal prior
+of width 10. The amplitude term includes \(-N_{\rm SN}\log s_\psi\)
+as implemented in \src{jax/dgsn_jax1n.py}.
+
+\section{Other contributions to the posterior}
+\label{sec:remaining}
+
+In model parameters, the log posterior is the sum of the log likelihood,
+the log prior, and a gauge term, up to a constant:
+\[
+ \log \pi = \log\mathcal L_{\rm fit}+\ell_{\rm prior}+\ell_{\rm gauge}
+            +{\rm const}.
+\]
+The prior is zero outside its support. The gauge term is present in
+extended \(g/r\):
+\[
+ \ell_{\rm gauge}=\log\lVert G_v a\rVert+\log\lVert G_s c_e\rVert .
+\]
+The turning mode \(c_e=(c_0,c^{\mathsf T})^{\mathsf T}\) satisfies
+\(c_e^{\mathsf T}G_s c_e=1\). Here \(G_s\) is the Gram matrix of
+\((1,P(u))\) in \(\dd s\) over the pilot gauge interval \([-6,+5]\) mag.
+The gauge term accounts for the volume element when each mean coefficient vector is
+decomposed into a component along its normalized departure mode and a
+component in the transverse hyperplane. Both mean-curve models have
+\(\ell_{\rm gauge}=0\).
+
+\appendix
+\section{Numerical integration}
+\label{app:integration}
+
+\paragraph{Traversal and planar curves.}
+Both integrals use zero-anchored sums with five Gauss--Legendre
+panels per side, eight nodes per panel, and a fresh partial panel
+at each query point. The quadrature weights include
+\(\delta_p\cosh v\) for traversal and \(\delta\cosh u\) for the
+planar track. All three fits use traversal order \(K_q=8\).
+The extended traversal mode uses \(K_a=8\). The turning order is
+\(K_\psi=12\) for both \(g/r\) fits and \(16\) for \(g/r/i\).
+The extended turning mode uses \(K_c=12\). The second Bishop
+turning series uses \(K_e=16\), including its anchor elevation.
+
+\paragraph{Bishop frame in three bands.}
+At \(u=0\), the azimuth \(\psi_0=-\pi/2+d_0\) and elevation
+\(\theta_0=e_0\) give
+\[
+ T_0=(\cos\theta_0\cos\psi_0,\ \cos\theta_0\sin\psi_0,\
+       \sin\theta_0).
+\]
+The first initial normal is the normalized cross product of the
+\(i\)-axis with \(T_0\). The second is \(T_0\times N_1(0)\).
+The frame is integrated outward from zero with fourth-order Magnus
+updates and Rodrigues rotations, using 400 uniform \(u\) steps per
+side. The curve is computed by integrating
+\(\delta\cosh(u)T(u)\) with the cubic-Hermite panel integral.
+Cubic Hermite interpolation evaluates the stored curve at each query
+point. See \src{jax/bishop.py} and \src{bishop_table}/\src{bishop_at}
+in \src{stan/dgsn_functions.stan}.
+
+\section{Sampling and reproducibility}
+
+The Stan programs define the reference density. The sampling driver
+\src{jax/warm_nuts.py} calls double-precision JAX and BlackJAX NUTS
+through \src{jax/dgsn_jax_mean3.py} or \src{jax/dgsn_jax1n.py}.
+The reference checks \src{jax/check_mean3.py} and \src{jax/check_xgq1n.py}
+compare the Jacobian-adjusted log density and its unconstrained gradient
+against Stan. Their relative tolerances are \(10^{-12}\) for density and
+\(10^{-7}\) for gradient. The project records \(10^{-9}\) absolute log
+density agreement at the sixty-object scale in \src{CLAUDE.md}.
+
+\paragraph{Sampler reparameterization.}
+We choose sampling coordinates to improve conditioning and aid convergence.
+Write \(\theta\) for the model parameters and \(\eta\) for the
+unconstrained coordinates used by NUTS. The sampler evaluates the model
+at \(\theta(\eta)\) and adds the log Jacobian of the coordinate map to
+preserve the posterior in model parameters:
+\[
+ \log\pi_{\rm sampler}(\eta)
+ = \log\pi\bigl(\theta(\eta)\bigr)
+   + \log\left|\det\frac{\partial\theta}{\partial\eta}\right|
+   + {\rm const}.
+\]
+The Jacobian is evaluated in the free coordinates of each constrained
+subspace. Positive scales use exponential maps, bounded scalar parameters
+use scaled logistic maps, and sum-to-zero deviations use orthonormal maps
+into the zero-sum subspace. The constant affine maps used for the shared
+coefficients contribute only coordinate-independent terms.
+
+\paragraph{Initialization and adaptation.}
+The pilot drivers evaluated eight starts with an objectwise screen before
+and after L-BFGS. The screen uses a common procedure in
+\src{jax/obj_screen.py} or \src{jax/xgq_screen.py}. Start selection keeps
+endpoints within 10 nats of the best and assigns four chains in survivor
+order, using distinct survivors when four or more remain. The plain $g/r$
+and initial $g/r/i$ fits had four distinct starting endpoints. The extended
+$g/r$ selection log records two surviving endpoints, used twice each with
+different chain seeds. The endpoint mass estimates are logged for diagnosis.
+With a shared curve initialization, this procedure tests dispersion of
+object placements within that initialization.
+
+For the mean-curve programs the shared physical coordinates have the
+form \(w_0+Lw\). The initial whitening uses curvature near an optimized
+start (\src{scripts/mean3_whiten_at.py}). In \src{gri-r}, a second
+coordinate map uses the covariance of the pooled first-pass draws
+(\src{scripts/mean3_rewhiten_draws.py}). The script verifies the log
+density at mapped draws. Each new chain starts from its own mapped end
+point. The extended program maps the coefficient block by its fixed
+input matrix \(R\). The pilot chains used 500 warmup iterations and
+1,000 retained draws per chain, with step-size adaptation and a fixed
+diagonal metric initialized from the local curvature. Global
+rank-normalized split \(\widehat R\) is reported over all four chains
+alongside per-object diagnostics and divergences
+(\src{scripts/conv_rhat.py}).
+
+\section{Fixed-color standardization}
+
+The fitted tracks supply both \(g(s)\) and \(g(s)-r(s)\). The CMAGIC
+observable calls for evaluating \(g\) at a crossing of a fiducial
+\(g-r\) on the selected post-maximum branch. This is a downstream
+operation. It requires a crossing rule and treatment of draws with
+missing or multiple crossings before estimating intrinsic scatter.
+The pilot likelihood uses the observed fluxes with Milky Way extinction
+left in place. Extinction correction belongs to downstream scoring,
+alongside the population intrinsic dispersion in standardized magnitude.
+That dispersion is separate from the \(\sigma_b\) terms in the epoch
+likelihood.
 
 \end{document}
