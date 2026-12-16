@@ -89,6 +89,8 @@ def main():
     r = sub.add_parser('run'); r.add_argument('--data', required=True); r.add_argument('--init', required=True)
     r.add_argument('--out', required=True); r.add_argument('--map-iters', type=int, default=20000)
     r.add_argument('--map-ident', type=int, default=1); r.add_argument('--screen', type=int, default=1)
+    r.add_argument('--model', default='mean3', choices=['mean3', 'xgq1n'],
+                   help='xgq1n (extended g/r, 2026-12-16): plain L-BFGS only (no map-ident, no screen)')
     s = sub.add_parser('select'); s.add_argument('--pool', required=True); s.add_argument('--nkeep', type=int, default=4)
     s.add_argument('--drop', type=float, default=10.0)
     s.add_argument('--offset', type=int, default=0, help='begin seeding at the offset-th survivor (starts an earlier run did not use)')
@@ -96,18 +98,26 @@ def main():
     s.add_argument('--dry-run', type=int, default=0, help='log the decisions only; write no seed files')
     A = ap.parse_args()
     if A.cmd == 'run':
-        import dgsn_jax_mean3 as M3
-        TD = M3.build(json.load(open(A.data))); logp, constrain, dim, _ = M3.make_logp(TD)
+        if A.model == 'mean3':
+            import dgsn_jax_mean3 as M3
+            TD = M3.build(json.load(open(A.data))); logp, constrain, dim, _ = M3.make_logp(TD); unc = M3.unconstrain
+        else:
+            sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'src'))
+            from dgsn.stan.rot_defaults import with_rot_defaults
+            from dgsn_jax import build
+            from dgsn_jax1n import make_logp1n, unconstrain1n
+            TD = build(with_rot_defaults(json.load(open(A.data)))); logp, constrain, dim = make_logp1n(TD); unc = unconstrain1n
+            A.map_ident = 0; A.screen = 0
         lg = lambda m: print(m, flush=True); t0 = time.time()
-        x = jnp.asarray(M3.unconstrain(TD, json.load(open(A.init))))
-        x = start_phase(TD, logp, constrain, M3.unconstrain, x, A.map_iters, A.map_ident, A.screen, log=lg)
+        x = jnp.asarray(unc(TD, json.load(open(A.init))))
+        x = start_phase(TD, logp, constrain, unc, x, A.map_iters, A.map_ident, A.screen, log=lg)
         h = diag_neg_hessian(logp, x, dim); imm = inv_metric(h)
         lp = float(logp(x)); lm = lp + 0.5 * float(np.sum(np.log(imm)))
         os.makedirs(A.out, exist_ok=True); np.save(f'{A.out}/x.npy', np.asarray(x)); np.save(f'{A.out}/inv_metric.npy', imm)
         p = constrain(x)[0]
         info = dict(init=A.init, lp=lp, logmass=lm, n_nonpos_h=int((h <= 0).sum()), dim=dim, seconds=time.time() - t0,
-                    mu_delta=float(p['mu_delta']), d_til3=float(p['d_til'][2]))
-        json.dump(info, open(f'{A.out}/end.json', 'w'), indent=1)
+                    mu_delta=float(np.ravel(p['mu_delta'])[0]), d_til3=float(np.ravel(p['d_til'])[2]) if 'd_til' in p else float('nan'))
+        json.dump(info, open(f'{A.out}/end.json', 'w'), indent=1, default=float)
         lg(f'end: lp {lp:.2f} log mass {lm:.2f} (diag -H: {info["n_nonpos_h"]} non-positive of {dim}); '
            f'mu_delta {info["mu_delta"]:.3f} d_til.3 {info["d_til3"]:.3f}; {info["seconds"]:.0f}s')
     else:
