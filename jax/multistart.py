@@ -41,10 +41,13 @@ def inv_metric(h):
     return np.where(h > 0, 1 / np.maximum(h, 1e-12), 1.0).clip(1e-10, 10.0)
 
 
-def start_phase(TD, logp, constrain, unconstrain, x, map_iters=0, map_ident=0, screen=0, log=print):
+def start_phase(TD, logp, constrain, unconstrain, x, map_iters=0, map_ident=0, screen=0, log=print, model='mean3'):
     """warm_nuts' start phase: per-object screen, L-BFGS (optionally in unwhitened shared coordinates), screen."""
-    if screen:
+    if model == 'xgq1n':
+        from xgq_screen import screen as scr
+    else:
         from obj_screen import screen as scr
+    if screen:
         x, _ = scr(TD, logp, constrain, unconstrain, x, log=log)
     if map_iters:
         from scipy.optimize import minimize
@@ -61,7 +64,6 @@ def start_phase(TD, logp, constrain, unconstrain, x, map_iters=0, map_ident=0, s
         log(f'L-BFGS {r.nit} it: lp {-float(nvg(jnp.asarray(x0))[0]):.1f} -> {-r.fun:.1f} ({r.message})')
         x = jnp.asarray(to_w(jnp.asarray(r.x)))
         if screen:
-            from obj_screen import screen as scr
             x, _ = scr(TD, logp, constrain, unconstrain, x, log=log)
     return x
 
@@ -90,7 +92,7 @@ def main():
     r.add_argument('--out', required=True); r.add_argument('--map-iters', type=int, default=20000)
     r.add_argument('--map-ident', type=int, default=1); r.add_argument('--screen', type=int, default=1)
     r.add_argument('--model', default='mean3', choices=['mean3', 'xgq1n'],
-                   help='xgq1n (extended g/r, 2026-12-16): plain L-BFGS only (no map-ident, no screen)')
+                   help='xgq1n (extended g/r, 2026-12-16): plain L-BFGS (no map-ident); screen = jax/xgq_screen.py')
     s = sub.add_parser('select'); s.add_argument('--pool', required=True); s.add_argument('--nkeep', type=int, default=4)
     s.add_argument('--drop', type=float, default=10.0)
     s.add_argument('--offset', type=int, default=0, help='begin seeding at the offset-th survivor (starts an earlier run did not use)')
@@ -107,10 +109,10 @@ def main():
             from dgsn_jax import build
             from dgsn_jax1n import make_logp1n, unconstrain1n
             TD = build(with_rot_defaults(json.load(open(A.data)))); logp, constrain, dim = make_logp1n(TD); unc = unconstrain1n
-            A.map_ident = 0; A.screen = 0
+            A.map_ident = 0
         lg = lambda m: print(m, flush=True); t0 = time.time()
         x = jnp.asarray(unc(TD, json.load(open(A.init))))
-        x = start_phase(TD, logp, constrain, unc, x, A.map_iters, A.map_ident, A.screen, log=lg)
+        x = start_phase(TD, logp, constrain, unc, x, A.map_iters, A.map_ident, A.screen, log=lg, model=A.model)
         h = diag_neg_hessian(logp, x, dim); imm = inv_metric(h)
         lp = float(logp(x)); lm = lp + 0.5 * float(np.sum(np.log(imm)))
         os.makedirs(A.out, exist_ok=True); np.save(f'{A.out}/x.npy', np.asarray(x)); np.save(f'{A.out}/inv_metric.npy', imm)
