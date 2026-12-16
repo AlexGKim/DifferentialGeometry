@@ -18,8 +18,8 @@ v2 (default): (a) the cluster test counts hi epochs in g or r: a candidate needs
 import numpy as np
 from dgsn.data.sample import light_curve
 
-RULES = ('v1', 'v2', 'v3')
-DEFAULT = 'v3'
+RULES = ('v1', 'v2', 'v3', 'v4')
+DEFAULT = 'v4'
 
 
 def quad_fit(t, f, e):
@@ -60,6 +60,8 @@ def t_ref(name, z, rule=DEFAULT):
         return (q[0], 'quad', tb) if q else (tb, 'bright', tb)
     if rule == 'v3':
         return t_ref_v3(name, z)
+    if rule == 'v4':
+        return t_ref_v4(name, z)
     if rule != 'v2':
         raise ValueError(rule)
     gr = good[good['filter'].isin(['ztfg', 'ztfr'])]
@@ -133,3 +135,28 @@ def t_ref_v3(name, z, offset=None):
     if g and (not r or g['snr'] >= r['snr']):
         return g['t'], 'g-' + g['kind'] + '-unc', g['t']
     return r['t'] - off * (1 + z), 'r-' + r['kind'] + '-unc', r['t']
+
+
+# ---- v4 (2026-12-16, default): v3 with coverage counted within the band ----
+# v3's either-band coverage let a late g point (first g after a gap over peak) count as covered by the r epochs
+# before it.  v4: the g peak is covered by S/N > 5 g epochs within 7 rest d on each side, the r peak by r epochs.
+# Same per-band peaks, offset and fallback as v3.  Guard: tref_guard 'pre10gr'.
+
+def t_ref_v4(name, z, offset=None):
+    off = (R_MINUS_G if offset is None else offset) * (1 + z)
+    lc = light_curve(name); good = lc[(lc.flag.astype(int) & 31) == 0]
+    gr = good[good['filter'].isin(['ztfg', 'ztfr'])]
+    tgr = gr.mjd[gr.flux / gr.flux_err > 5].to_numpy()
+    P = {}
+    for k in ('g', 'r'):
+        b = good[good['filter'] == f'ztf{k}']; tb = b.mjd[b.flux / b.flux_err > 5].to_numpy()
+        P[k] = band_peak(good, f'ztf{k}', z, tgr)
+        if P[k]: P[k]['cov'] = covered(tb, P[k]['t'], z)
+    g, r = P['g'], P['r']
+    if g and g['cov']:
+        return g['t'], 'g-' + g['kind'], g['t']
+    if r and r['cov']:
+        return r['t'] - off, 'r-' + r['kind'], r['t']
+    if g and (not r or g['snr'] >= r['snr']):
+        return g['t'], 'g-' + g['kind'] + '-unc', g['t']
+    return r['t'] - off, 'r-' + r['kind'] + '-unc', r['t']

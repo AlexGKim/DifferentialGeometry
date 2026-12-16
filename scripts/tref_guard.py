@@ -20,7 +20,7 @@ import numpy as np
 from dgsn.data.sample import light_curve
 
 MODES = ('none', 'quad7', 'bracket7', 'bracket10', 'pre10', 'pre10gr')
-DEFAULT = 'pre10'   # Alex's choice, 2026-12-16: 412 of 441 training, 93 of 110 validation on rule v1; 407 / 93 on v2
+DEFAULT = 'pre10gr'   # with t_ref rule v4 (2026-12-16): 436 / 105.  Before: pre10   # Alex's choice, 2026-12-16: 412 of 441 training, 93 of 110 validation on rule v1; 407 / 93 on v2
 
 
 def guard_ok(name, z, t_ref, kind, mode):

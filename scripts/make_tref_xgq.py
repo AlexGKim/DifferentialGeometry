@@ -28,7 +28,7 @@ from tref_guard import MODES, guard_ok
 
 ap = argparse.ArgumentParser()
 for k in ('like', 'tref', 'place', 'globals-from', 'out'): ap.add_argument(f'--{k}', required=True)
-ap.add_argument('--guard', default='pre10', choices=MODES); ap.add_argument('--guard-drop', type=int, default=0)
+ap.add_argument('--guard', default='pre10gr', choices=MODES); ap.add_argument('--guard-drop', type=int, default=0)
 a = ap.parse_args()
 ref = json.loads(Path(a.like).read_text()); names = json.loads((Path(a.like).parent / 'names.json').read_text())
 jl = lambda d: {k: (v.tolist() if isinstance(v, np.ndarray) else v) for k, v in d.items()}
