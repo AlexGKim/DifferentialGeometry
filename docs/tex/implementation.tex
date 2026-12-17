@@ -780,9 +780,18 @@ posterior only through \(\log\lVert G^{*}\boldsymbol{c}_e\rVert\)
 and the half-normal prior on \(s_\psi\). The
 interval predates the change of the turning interval to \(\pm4.5\) mag.
 Matching the two would change the model.
-The gauge term accounts for the volume element when each mean coefficient vector is
-decomposed into a component along its normalized departure mode and a
-component in the transverse hyperplane. Both mean-curve models have
+The program samples the mean vectors \(\boldsymbol b\) and
+\((d_0,\boldsymbol d)\) directly, flat on all of their components. Relative
+to an earlier parameterization (\src{hier_rot.stan}) in which each mean vector
+was flat only on the hyperplane orthogonal to its departure mode, the gauge
+term is the Jacobian. It is retained so the two programs share one density.
+The matrices are fixed, but under \(\boldsymbol a^{\mathsf T}G_v^{*}\boldsymbol a=1\)
+the norm \(\lVert G_v^{*}\boldsymbol a\rVert\) ranges between the square
+roots of the smallest and largest eigenvalues of \(G_v^{*}\), and likewise for
+the turning mode. In the sampled coordinates the term is therefore a prior on
+the direction of each mode. With the pilot settings its range is about
+\(5.3\) nats for the turning mode and about \(0.8\) nats for the traversal
+mode, the latter evaluated without the centering row. Both mean-curve models have
 \(\ell_{\rm gauge}=0\).
 
 \appendix
