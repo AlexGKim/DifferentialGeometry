@@ -184,8 +184,9 @@ Figure~\ref{fig:dag-traversal} takes \(v_j\) as input.}
 \end{figure}
 
 \paragraph{Shift along the time axis.}
-The reference date \(t_{{\rm ref},n}\) is the photometric estimate of
-nominal \(g\)-band maximum. The fitted offset \(\Delta_n\) lets each
+The reference date \(t_{{\rm ref},n}\) is a data-only estimate of the time
+of \(g\)-band maximum. It centres the epoch window and is the zero of the
+time offset. The fitted offset \(\Delta_n\) lets each
 supernova slide along the time axis relative to that date. A positive
 \(\Delta_n\) moves the model's phase-zero date later to
 \(t_{{\rm ref},n}+\Delta_n\). All epochs of the same supernova shift
@@ -348,8 +349,10 @@ where the prime denotes differentiation in \(u\). The soft prior on
 the \(g\) component is small. The arclength origin is arbitrary on the
 optimal curve. Approximating that curve with a finite polynomial
 expansion introduces small variations in the posterior as the anchor
-moves, so the prior encourages \(s=0\) near \(g\)-band maximum, where
-\(T_g=\dd g/\dd s=0\).
+moves. The prior holds the tangent at \(s=0\) near \(-\hat{\boldsymbol r}\),
+so \(g\) is close to stationary there (\(T_g=\dd g/\dd s\approx0\)). This
+fixes the time of \(s=0\). The fitted \(g\) maximum is read from the track
+and need not coincide with it.
 
 \paragraph{Extended \(g/r\).}
 The extended model starts from a global planar curve. Each supernova
