@@ -7,6 +7,7 @@
 \usepackage{tikz}
 \usepackage{float}
 \usetikzlibrary{arrows.meta,positioning}
+% Shared TikZ styles for the five model DAGs below.
 \tikzset{
   pilot dag/.style={x=1cm,y=1cm,font=\small},
   dag edge/.style={-{Stealth[length=2mm]},semithick,draw=black!75},
@@ -142,6 +143,7 @@ We align observations of different supernovae on a common rest-frame
 phase scale with finer numerical resolution near nominal \(g\)-band
 maximum.
 
+% DAG 1. Time offsets and epoch metadata feed phase, the clamp, and v_j.
 \begin{figure}[H]
 \centering
 \begin{tikzpicture}[pilot dag]
@@ -259,32 +261,52 @@ three-dimensional \((g,r,i)\) magnitude space, so changes in all
 three magnitudes contribute to arclength. A Bishop frame transports
 the tangent and its two normal directions along the shared curve.
 
+% DAG 2. Turning parameters define the curve and tangent functions.
 \begin{figure}[H]
 \centering
 \begin{tikzpicture}[pilot dag]
-  \node[dag parameters] (turnpars) at (2.45,2.99) {
-    \textbf{Global SN}\\
-    \(\circ\,d_0,\ \circ\,d,\ \circ\,e_0^{\dagger},\
-      \circ\,e^{\dagger},\ \circ\,z_c^{*}\)\\
-    \textbf{Per SN}\enspace \(\circ\,x_{\psi,n}^{*}\)};
+  \node[dag parameters] (rawmode) at (2.45,6.40) {
+    \textbf{Global SN, extended \(g/r\)}\\
+    Raw mode \(\circ\,\boldsymbol{z}_c^{*}\)};
+  \node[dag input] (gram) at (12.28,6.40) {
+    \textbf{Fixed Gram matrix}\\ \(G^{*}\)};
+  \node[dag point] (mode) at (7.36,6.40) {};
+  \node[dag label,above=4pt of mode] {
+    \textbf{Normalized mode \((c_0,\boldsymbol{c})^{*}\)}};
+
+  \node[dag parameters] (shared) at (2.45,4.55) {
+    \textbf{Global SN, all fits}\\
+    \(\circ\,d_0,\ \circ\,\boldsymbol{d}\)};
+  \node[dag parameters] (threeband) at (2.45,2.99) {
+    \textbf{Global SN, \(g/r/i\)}\\
+    \(\circ\,e_0^{\dagger},\ \circ\,\boldsymbol{e}^{\dagger}\)};
+  \node[dag parameters] (amplitude) at (12.28,4.55) {
+    \textbf{Per SN, extended \(g/r\)}\\
+    Turning amplitude \(\circ\,x_{\psi,n}^{*}\)};
   \node[dag input] (turnbasis) at (12.28,2.99) {
     \textbf{Fixed curve inputs}\\
-    Turning basis and grid,\\ scale \(\delta\), and \(G_s^{*}\)};
+    Basis \(\boldsymbol{P}(u)\), grid, and scale \(\delta\)};
   \node[dag point] (tangent) at (7.36,2.99) {};
-  \node[dag label,above=4pt of tangent] {\textbf{Tangent field \(T_n\)}};
+  \node[dag label,below right=4pt and 5pt of tangent] {
+    \textbf{Tangent \(T_n\)}};
 
   \node[dag point] (curve) at (7.36,0.90) {};
   \node[dag label,below=4pt of curve] {
     \textbf{Curve and tangent functions \(\gamma_n(\cdot),\ T_n(\cdot)\)}};
 
-  \draw[dag edge] (turnpars.east) -- (tangent.west);
+  % The extended model normalizes its raw mode before constructing T_n.
+  \draw[dag edge] (rawmode.east) -- (mode.west);
+  \draw[dag edge] (gram.west) -- (mode.east);
+  \draw[dag edge] (mode) -- (tangent.north);
+  \draw[dag edge] (shared.east) -- (tangent.north west);
+  \draw[dag edge] (threeband.east) -- (tangent.west);
+  \draw[dag edge] (amplitude.west) -- (tangent.north east);
   \draw[dag edge] (turnbasis.west) -- (tangent.east);
   \draw[dag edge] (tangent) -- (curve);
 \end{tikzpicture}
-\caption{Curve geometry. Integrating the tangent field from \(s=0\)
-defines the curve as a function of arclength. In extended \(g/r\),
-\(G_s\) normalizes \(z_c\) to \((c_0,c)\), and \(s_\psi\) sets the
-prior scale of \(x_{\psi,n}\).}
+\caption{Curve geometry. The normalization branch supplies the shared
+turning mode in extended \(g/r\). Integrating the tangent field from
+\(s=0\) defines the curve as a function of arclength.}
 \label{fig:dag-tangent}
 \end{figure}
 
@@ -294,169 +316,219 @@ The unit tangent \(T_n(s)\) gives the curve's direction at arclength
  \gamma_n(s)=\int_0^s T_n(s')\,\dd s'.
 \]
 The turning model uses the coordinate \(u=\operatorname{asinh}(s/\delta)\),
-with scale \(\delta\). The turning row \(P(u)\) uses the Legendre
-polynomials of degree one and higher. Each polynomial is shifted by
+with scale \(\delta\). The turning basis is the row vector
+\(\boldsymbol{P}(u)=(P_1(u),\ldots,P_{K_\psi-1}(u))\), built from
+Legendre polynomials of degree one and higher. Each polynomial is shifted by
 its value at \(u=0\), and the resulting basis is orthonormalized in
 \(\dd u\). The curve and tangent functions are inputs to the model-flux
 calculation in Section~\ref{sec:model-flux}.
 
 \paragraph{Plain \(g/r\).}
-For \(T=(\cos\psi,\sin\psi)\), the shared angle is
-\(\psi=-\pi/2+d_0+P(u)d\). The soft prior on \(d_0\) favors an initial
-tangent with a small \(g\) component. The data and the prior locate the
-anchor time \(t_{{\rm ref},n}+\Delta_n\). The fitted \(g\)-band maximum is
-found from the curve as a separate quantity.
+All supernovae share one planar curve. Its global geometry is specified
+by the scalar anchor angle offset \(d_0\) and the column vector of
+turning coefficients \(\boldsymbol{d}=(d_1,\ldots,d_{K_\psi-1})^{\mathsf T}\).
+The change in tangent angle from the anchor is the dot product
+\(\boldsymbol{P}(u)\cdot\boldsymbol{d}=\sum_{k=1}^{K_\psi-1}P_k(u)d_k\).
+The angle and unit tangent are
+\[
+ \psi(u)=-\pi/2+d_0+\boldsymbol{P}(u)\cdot\boldsymbol{d},\qquad
+ T(s)=\bigl(\cos\psi(u),\ \sin\psi(u)\bigr),
+ \qquad u=\operatorname{asinh}(s/\delta).
+\]
+Since \(\boldsymbol{P}(0)=\boldsymbol{0}\), \(d_0\) sets the tangent direction at the anchor.
+Varying \(d_0\) rotates the entire track about \(s=0\). The vector \(\boldsymbol{d}\)
+sets how the tangent turns away from the anchor. In particular, the
+signed curvature is
+\[
+ \frac{\dd\psi}{\dd s}
+ =\frac{\boldsymbol{P}'(u)\cdot\boldsymbol{d}}{\delta\cosh u},
+\]
+where the prime denotes differentiation in \(u\). The soft prior on
+\(d_0\) favors a tangent near the negative \(r\) direction, where
+the \(g\) component is small. The arclength origin is arbitrary on the
+optimal curve. Approximating that curve with a finite polynomial
+expansion introduces small variations in the posterior as the anchor
+moves, so the prior encourages \(s=0\) near \(g\)-band maximum, where
+\(T_g=\dd g/\dd s=0\).
 
 \paragraph{Extended \(g/r\).}
-The global planar curve is defined by the tangent angle
-\(\psi_{\rm mean}(u)=-\pi/2+d_0+P(u)d\).
-The model allows each supernova to perturb that global curve through
-its own turning amplitude \(x_{\psi,n}\).
-With departure mode \(\psi_{\rm dep}(u)=c_0+P(u)c\), its tangent angle is
+The extended model starts from a global planar curve. Each supernova
+can perturb that curve through its own amplitude multiplying a shared
+turning mode.
+
+Rescaling the mode and inversely rescaling the amplitudes gives the same
+curves, so the model fixes the mode to have unit norm. The Gram matrix \(G^{*}\) defines the norm over arclength. The model
+normalizes the global vector \(\boldsymbol{z}_c\) to give the anchor
+term \(c_0\) and turning coefficients \(\boldsymbol{c}\),
 \[
- \psi_n(u)=\psi_{\rm mean}(u)+x_{\psi,n}\psi_{\rm dep}(u).
+ \boldsymbol{c}_e =
+ \begin{pmatrix} c_0 \\ \boldsymbol{c} \end{pmatrix}
+ =
+ \frac{\boldsymbol{z}_c}
+ {\sqrt{\boldsymbol{z}_c^{\mathsf T}G^{*}\boldsymbol{z}_c}}.
 \]
-The amplitude changes both the turning along the track and its
-orientation at the anchor. The constant part rotates the track about
-\(s=0\) by \(\alpha_n=d_0+x_{\psi,n}c_0\), with \(d_0\) fitted freely.
+A sign convention fixes how the mode and amplitudes are reported.
 
-The same curves can be represented by shifting all turning amplitudes
-and compensating in the global curve, or by rescaling the departure
-mode and inversely rescaling the amplitudes. We fix these gauge freedoms
-by requiring the amplitudes to sum to zero and the departure mode to
-have unit norm. The Gram matrix \(G_s\) defines this norm by measuring
-the squared mode over arclength. A sign convention fixes how the mode
-and amplitudes are reported.
+The angle for supernova \(n\) then combines the mean angle
+\(\psi_{\rm mean}(u)=-\pi/2+d_0+\boldsymbol{P}(u)\cdot\boldsymbol{d}\)
+with its weighted departure,
+\[
+ \psi_n(u)=\psi_{\rm mean}(u)+x_{\psi,n}\bigl[c_0+\boldsymbol{P}(u)\cdot\boldsymbol{c}\bigr].
+\]
+The term \(x_{\psi,n}c_0\) rotates the tangent at the anchor. Away from
+the anchor, \(x_{\psi,n}\boldsymbol{P}(u)\cdot\boldsymbol{c}\) changes
+the turning relative to the global curve.
+Shifting all amplitudes \(x_{\psi,n}\) by the same amount can be absorbed
+into the global curve. Requiring them to sum to zero fixes this shift
+freedom. The global parameter \(s_\psi\) sets their prior dispersion.
 
-\paragraph{\(g/r/i\).}
+\paragraph{Plain \(g/r/i\).}
+All supernovae share one curve in \((g,r,i)\) space. The global
+constants \(d_0\) and \(e_0\) set its initial tangent direction through
+the azimuth \(-\pi/2+d_0\) in the \((g,r)\) plane and the elevation
+\(e_0\) toward the \(i\) axis.
+
 A Bishop frame \(F=(T,N_1,N_2)\) is an orthonormal frame formed by the
 tangent and two normal vectors that are transported along the curve
 without rotating about the tangent. Its vectors pass smoothly through
-inflection points without flipping. The azimuth \(-\pi/2+d_0\) and
-elevation \(e_0\) set the initial tangent at the anchor. With primes
-denoting derivatives in \(u\), the frame evolves according to
+inflection points without flipping. The global vectors \(\boldsymbol{d}\) and \(\boldsymbol{e}\)
+determine the rates of turning toward the two transported normals.
+With primes denoting derivatives in \(u\), the model uses
 \[
- T'=k_1N_1+k_2N_2,\qquad N_1'=-k_1T,\qquad N_2'=-k_2T,
- \qquad k_1=(P d)',\quad k_2=(P e)' .
+ k_1(u)=\boldsymbol{P}'(u)\cdot\boldsymbol{d},\qquad k_2(u)=\boldsymbol{P}'(u)\cdot\boldsymbol{e},\qquad
+ T'=k_1N_1+k_2N_2,\qquad N_1'=-k_1T,\qquad N_2'=-k_2T .
 \]
-The normal components \(k_1\) and \(k_2\) determine how the tangent
-turns in the two normal directions. Appendix~\ref{app:integration}
+In the planar limit \(e_0=0\) and \(\boldsymbol{e}=\boldsymbol{0}\), the tangent remains in the \((g,r)\) plane and
+turns according to \(\boldsymbol{P}(u)\cdot\boldsymbol{d}\).
+
+Appendix~\ref{app:integration}
 describes how the frame and curve are evaluated numerically.
 
 \subsection{Traversal through the curve}
 \label{sec:traversal}
 
 The traversal model determines how far along that curve a supernova has
-moved at a given phase, allowing the rate to differ among objects.
+moved at a given phase, allowing the rate to differ among objects as a
+dilation ``stretch'' factor.
 
+% DAG 3. Traversal takes v_j and supplies u_j and the continuation distance.
 \begin{figure}[H]
 \centering
 \begin{tikzpicture}[pilot dag]
-  \node[dag carry] (handoff) at (7.36,4.35) {
-    From Figure~\ref{fig:dag}\enspace \(v_j\)};
-  \node[dag parameters] (traversalpars) at (2.45,2.75) {
-    \textbf{Global SN}\\
-    \(\circ\,b_0,\ \circ\,b,\ \circ\,z_a^{*}\)\\
-    \textbf{Per SN}\\
-    \(\circ\,x_{s,n},\ \circ\,x_{p,n}^{*}\)};
-  \node[dag input] (basis) at (12.28,2.75) {
-    \textbf{Fixed traversal inputs}\\
-    Centering row \(A\), basis and grid,\\
-    \(G_v^{*}\), scales, and arclength limits};
-  \node[dag point] (arc) at (7.36,2.75) {};
-  \node[dag label,below right=4pt and 5pt of arc] {
-    \textbf{Traversal and clamp}\\ \(s_j,\ \widehat s_j\)};
+  \node[dag parameters] (rawmode) at (2.45,7.35) {
+    \textbf{Global SN, extended \(g/r\)}\\
+    Raw mode \(\circ\,\boldsymbol{z}_a^{*}\)};
+  \node[dag input] (gram) at (12.28,7.35) {
+    \textbf{Fixed Gram matrix}\\ \(G_v^{*}\)};
+  \node[dag point] (mode) at (7.36,7.35) {};
+  \node[dag label,above=4pt of mode] {
+    \textbf{Normalized mode \(\boldsymbol{a}^{*}\)}};
 
-  \node[dag point] (coords) at (7.36,0.78) {};
+  \node[dag parameters] (shared) at (2.45,5.57) {
+    \textbf{Global SN, all fits}\\
+    \(\circ\,b_0,\ \circ\,\boldsymbol{b}\)};
+  \node[dag carry] (phase-in) at (12.28,5.57) {
+    From Figure~\ref{fig:dag}\enspace \(v_j\)};
+  \node[dag parameters] (stretch) at (2.45,3.89) {
+    \textbf{Per SN, all fits}\\
+    Log-stretch deviation \(\circ\,x_{s,n}\)};
+  \node[dag parameters] (departure) at (12.28,3.89) {
+    \textbf{Per SN, extended \(g/r\)}\\
+    Traversal amplitude \(\circ\,x_{p,n}^{*}\)};
+  \node[dag input] (basis) at (12.28,2.36) {
+    \textbf{Fixed traversal inputs}\\
+    Centering row \(\boldsymbol A\), basis and grid,\\
+    scales and arclength limits};
+
+  \node[dag point] (arc) at (7.36,2.36) {};
+  \node[dag label,below left=4pt and 5pt of arc] {
+    \textbf{Arclength and clamp}\\ \(s_j,\ \widehat s_j\)};
+
+  \node[dag point] (coords) at (7.36,0.68) {};
   \node[dag label,below=4pt of coords] {
     \textbf{Curve coordinate \(u_j\) and continuation \(r_{s,j}\)}};
 
-  \draw[dag edge] (handoff.south) -- (arc.north);
-  \draw[dag edge] (traversalpars.east) -- (arc.west);
+  % The extended traversal normalizes its raw mode before evaluating s_j.
+  \draw[dag edge] (rawmode.east) -- (mode.west);
+  \draw[dag edge] (gram.west) -- (mode.east);
+  \draw[dag edge] (mode) -- (arc.north);
+  \draw[dag edge] (shared.east) -- (arc.north west);
+  \draw[dag edge] (stretch.east) -- (arc.west);
+  \draw[dag edge] (phase-in.west) -- (arc.north east);
+  \draw[dag edge] (departure.west) -- (arc.20);
   \draw[dag edge] (basis.west) -- (arc.east);
   \draw[dag edge] (arc) -- (coords);
 \end{tikzpicture}
-\caption{Traversal from phase to arclength. Integrating to \(v_j\)
-gives \(s_j\), and the arclength clamp gives \(\widehat s_j\). The
-outputs are \(u_j=\operatorname{asinh}(\widehat s_j/\delta)\) and
-\(r_{s,j}=s_j-\widehat s_j\). In extended \(g/r\), \(G_v\)
-normalizes \(z_a\) to the traversal mode \(a\).}
+\caption{Traversal from phase to arclength. The normalization branch
+supplies the shared traversal mode in extended \(g/r\). Integration
+to \(v_j\) gives \(s_j\), and the arclength clamp gives \(\widehat s_j\).
+The outputs are the curve coordinate \(u_j\) and continuation
+distance \(r_{s,j}\).}
 \label{fig:dag-traversal}
 \end{figure}
 
-Let \(Q(v)\) be the orthonormal Legendre row with degrees
-\(1,\ldots,K_q-1\) on the model's \(v\) interval. The traversal converts
-time into distance along the track and gives each object its own rate:
-\begin{align}
- q_n &= b + x_{p,n}a, \\
- s_n(\widehat p)
- &= \exp\!\left[x_{s,n}+\frac{b_0}{\sqrt{v_{\rm hi}-v_{\rm lo}}}-Aq_n\right]
-    \int_0^{\operatorname{asinh}(\widehat p/\delta_p)}
-      \exp[Q(v)q_n]\,\delta_p\cosh v\,\dd v .
-\end{align}
-Both mean-curve fits use \(q_n=b\). The sum-to-zero constraint on \(x_s\)
-lets \(b_0\) carry the shared constant log rate. The row \(A\) is
-\(Q(0)+\overline Q\), where \(\overline Q\) averages, across the input epochs,
-the path average of \(Q(v)-Q(0)\) from zero to each epoch's clamped \(v\)
-at \(\Delta_n=0\). The path weights are proportional to \(\cosh v\,\dd v\).
-Thus the subtraction is computed once from the input. See
-\src{traversal_qbar} and \src{arclength_mean} in
-\src{stan/dgsn_functions.stan} and the corresponding JAX data builders.
+The traversal model
+determines how arclength grows with rest-frame phase. It uses the
+orthonormal Legendre row vector \(\boldsymbol{Q}(v)\) of degrees
+\(1,\ldots,K_q-1\) on the model's \(v\) interval. The fixed centering
+row is \(\boldsymbol A=\boldsymbol{Q}(0)+\overline{\boldsymbol Q}\).
+To compute \(\overline{\boldsymbol Q}\), the code takes the path average
+of \(\boldsymbol{Q}(v)-\boldsymbol{Q}(0)\) from zero to each epoch's
+clamped \(v\) at \(\Delta_n=0\), then averages these vectors across all
+input epochs. The path average uses weights proportional to
+\(\cosh v\,\dd v\).
 
-In extended \(g/r\), the traversal amplitudes sum to zero and the
-departure mode is normalized by \(a^{\mathsf T}G_v a=1\).
-Here \(G_v\) is the Gram matrix of \(Q-A\) in \(\dd v\) over the
-modelling interval. The raw vector \(z_a\), padded with zeros if needed,
-is divided by its \(G_v\) norm to obtain \(a\).
-Appendix~\ref{app:integration} gives the integration rule and basis
-orders used in the pilot.
+\paragraph{Plain traversal in \(g/r\) and \(g/r/i\).}
+The global coefficient vector \(\boldsymbol b\) sets the common
+phase dependence of the log traversal rate. In all three fits,
+\(b_0/\sqrt{v_{\rm hi}-v_{\rm lo}}\) gives the mean log rate and
+\(\exp(x_{s,n})\) is the per-SN dilation factor. A shift in all
+\(x_{s,n}\) can be absorbed by a compensating change in \(b_0\).
+Requiring \(\sum_n x_{s,n}=0\) fixes that freedom. The two plain
+fits give the arclength by integrating the shared rate profile to the
+epoch's coordinate \(v_j\),
+\[
+ s_j=s_n(\widehat p_j)=
+ \exp\!\left[x_{s,n}+\frac{b_0}{\sqrt{v_{\rm hi}-v_{\rm lo}}}\right]
+ \int_0^{v_j}
+ \exp\!\bigl[(\boldsymbol Q(v)-\boldsymbol A)\cdot\boldsymbol b\bigr]\,
+ \delta_p\cosh v\,\dd v .
+\]
+The exponential form ensures that the function is monotonic.
 
-The traversal gives \(s_j=s_n(\widehat p_j)\). Applying the same soft
-clamp on \([s_{\min},s_{\max}]\) gives \(\widehat s_j\), and
-\(u_j=\operatorname{asinh}(\widehat s_j/\delta)\) gives the coordinate
-used to evaluate the turning basis and track. The transition scale is
-\(0.009\) mag in the two-band fits and \(0.013\) mag in the three-band
-fit, using \(\epsilon_s=10^{-3}\).
-The signed continuation distance is \(r_{s,j}=s_j-\widehat s_j\).
-The traversal supplies \(u_j\) and \(r_{s,j}\) to the model-flux
-calculation in Section~\ref{sec:model-flux}.
+\paragraph{Extended \(g/r\).}
+Each supernova can also perturb the phase dependence of the global
+log rate through its amplitude \(x_{p,n}\) multiplying a shared
+traversal mode. Rescaling the mode and inversely rescaling the
+amplitudes gives the same traversal, so the model fixes the mode
+to have unit norm.
 
-\begin{center}
-\begin{tabular}{lcc}
-\toprule
-Fit & Arclength scale \(\delta\) (mag) & Turning interval (mag) \\
-\midrule
-Plain \(g/r\) & \(0.05\) & \([-4.5,4.5]\) \\
-Extended \(g/r\) & \(0.005\) & \([-4.5,4.5]\) \\
-\(g/r/i\) & \(0.05\) & \([-6.5,6.5]\) \\
-\bottomrule
-\end{tabular}
-\end{center}
+The Gram matrix \(G_v^{*}\) defines this norm. It is built from the
+centered row \(\boldsymbol Q(v)-\boldsymbol A\) with measure
+\(\dd v\) on the modeled interval. The implemented normalization
+for the pilot is
+\[
+ \boldsymbol a=
+ \frac{\boldsymbol z_a}
+ {\sqrt{\boldsymbol z_a^{\mathsf T}G_v^{*}\boldsymbol z_a}}.
+\]
+As for the turning mode, a sign convention fixes how the mode and
+amplitudes are reported.
 
-\paragraph{Clamp usage in the pilot.}
-Across all 4,000 retained draws per model, the table counts draw--epoch
-pairs with \(p_j\) or \(s_j\) outside the relevant evaluation interval
-before applying that coordinate's clamp. The arclength is computed after
-the phase clamp. The percentages use all retained draw--epoch pairs for
-each model as the denominator.
-\begin{center}
-\begin{tabular}{lrr}
-\toprule
-Fit & Phase outside \([-20,45]\) d & Arclength outside its interval \\
-\midrule
-Plain \(g/r\) & \(12{,}266\) \((0.059\%)\) & \(325{,}460\) \((1.558\%)\) \\
-Extended \(g/r\) & \(34{,}638\) \((0.166\%)\) & \(290{,}579\) \((1.391\%)\) \\
-\(g/r/i\) & \(6{,}538\) \((0.030\%)\) & \(202{,}447\) \((0.933\%)\) \\
-\bottomrule
-\end{tabular}
-\end{center}
-The phase clamp limits some evaluations in every fit. The largest
-change in the phase coordinate was \(2.93\) rest-frame days in
-extended \(g/r\). Every retained draw in every fit contains at least
-one epoch whose arclength is outside the turning interval, so the
-tangent continuation is used throughout posterior sampling.
-These counts measure use of the clamps under the fitted models.
-Changes to posterior estimates would require a comparison fit.
+Shifting all \(x_{p,n}\) by the same amount can be absorbed into
+\(\boldsymbol b\). Requiring \(\sum_n x_{p,n}=0\) fixes this shift
+freedom. The extended model gives the arclength by integrating the rate
+with the supernova's traversal amplitude included,
+\[
+ s_j=s_n(\widehat p_j)=
+ \exp\!\left[x_{s,n}+\frac{b_0}{\sqrt{v_{\rm hi}-v_{\rm lo}}}\right]
+ \int_0^{v_j}
+ \exp\!\bigl[(\boldsymbol Q(v)-\boldsymbol A)\cdot
+       (\boldsymbol b+x_{p,n}\boldsymbol a)\bigr]\,
+ \delta_p\cosh v\,\dd v .
+\]
+The shared rate profile is recovered at \(x_{p,n}=0\).
+
 
 \subsection{Model flux}
 \label{sec:model-flux}
@@ -465,6 +537,7 @@ The model evaluates the curve at each epoch, applies the supernova's
 fitted anchor magnitude and colors, and converts the predicted magnitude
 in the observed band to flux.
 
+% DAG 4. Curve geometry and traversal meet at the epoch displacement, then yield F_j.
 \begin{figure}[H]
 \centering
 \begin{tikzpicture}[pilot dag]
@@ -475,12 +548,13 @@ in the observed band to flux.
   \node[dag point] (displacement) at (7.36,4.75) {};
   \node[dag label,below right=4pt and 5pt of displacement] {
     \textbf{Epoch track displacement \(\widetilde\gamma_{nj}\)}};
+  \node[dag parameters] (iplacepars) at (2.45,4.57) {
+    \textbf{\(g/r/i\) only}\\
+    \textbf{Global SN}\enspace \(\circ\,\bar C_{ri}^{\dagger}\)\\
+    \textbf{Per SN}\enspace \(\circ\,ci_{{\rm dev},n}^{\dagger}\)};
   \node[dag parameters] (placepars) at (2.45,2.86) {
-    \textbf{Global SN}\\
-    \(\circ\,\bar C_{gr},\ \circ\,\bar C_{ri}^{\dagger}\)\\
-    \textbf{Per SN}\\
-    \(\circ\,M_n,\ \circ\,c_{{\rm dev},n},\
-      \circ\,ci_{{\rm dev},n}^{\dagger}\)};
+    \textbf{Global SN}\enspace \(\circ\,\bar C_{gr}\)\\
+    \textbf{Per SN}\enspace \(\circ\,M_n,\ \circ\,c_{{\rm dev},n}\)};
   \node[dag input] (band) at (12.28,2.86) {
     \textbf{Fixed epoch input}\\ Band \(b(j)\)};
   \node[dag point] (mag) at (7.36,2.86) {};
@@ -494,12 +568,13 @@ in the observed band to flux.
   \draw[dag edge] (curve-in.south) -- (displacement.north west);
   \draw[dag edge] (traversal-in.south) -- (displacement.north east);
   \draw[dag edge] (displacement) -- (mag.north);
+  \draw[dag edge] (iplacepars.east) -- (mag.north west);
   \draw[dag edge] (placepars.east) -- (mag.west);
   \draw[dag edge] (band.west) -- (mag.east);
   \draw[dag edge] (mag) -- (flux);
   \draw[dag edge] (zp.west) -- (flux.east);
 \end{tikzpicture}
-\caption{Epoch-specific curve evaluation and uncalibrated model flux.
+\caption{Epoch-specific curve evaluation and model flux.
 The curve and tangent functions combine with the coordinates supplied
 by traversal to produce the track displacement. The anchor magnitude
 and colors translate this displacement in magnitude space. The
@@ -517,24 +592,36 @@ continuation, so the displacement is
 The planar routines use the analytic tangent at \(\widehat s_j\). The
 Bishop routine uses the normalized derivative of the curve interpolant.
 
-The fitted placement parameters are the \(g\) magnitude \(M_n\) at
-\(s=0\) (stored as \src{m_peak}), and the anchor colors \(C_{gr,n}\) and,
-where \(i\) is observed, \(C_{ri,n}\). The epoch magnitudes are components
-of
+Placement starts with the \(g\) magnitude \(M_n\) at \(s=0\)
+(stored as \src{m_peak}). The anchor color
+\(C_{gr,n}=\bar C_{gr}+c_{{\rm dev},n}\) adds a per-supernova
+deviation to the global \(g-r\) mean. These deviations sum to zero
+over the sample. In the three-band fit,
+\(ci_{{\rm dev},n}^{\dagger}\) in the DAG is supernova \(n\)'s
+deviation from the global \(r-i\) color at the anchor. Its anchor
+color is \(C_{ri,n}=\bar C_{ri}+ci_{{\rm dev},n}\). These \(r-i\)
+deviations are fitted for supernovae with at least one selected
+\(i\)-band epoch and sum to zero over that subset.
+
+The epoch magnitudes are components of
 \[
  \widetilde\gamma_{nj} +
  (M_n,\ M_n-C_{gr,n},\ M_n-C_{gr,n}-C_{ri,n}) .
 \]
-The two-band models use the first two entries. Each color is a fitted mean
-plus sum-to-zero deviations in the subset with that color. The predicted
-uncalibrated flux is \(F_j=10^{-0.4(m_j-30)}\).
+The two-band models use the first two entries. The band-\(b(j)\)
+entry \(m_j\) gives the model flux \(F_j=10^{-0.4(m_j-30)}\) at the archive zero point of 30.
 
 \subsection{Observed flux}
 \label{sec:observed-flux}
 
 The observation model describes how the predicted flux is measured,
-accounting for instrumental calibration and flux uncertainty.
+accounting for instrumental calibration and flux uncertainty.  There is evidence
+that the reported uncertainties are underestimated.  One such indicator
+is that the same supernova
+observed on different chips on the same night can have large offsets. Extra
+instrumental sources of error are thus modeled.
 
+% DAG 5. Calibration and variance specify the likelihood for observed f_j.
 \begin{figure}[H]
 \centering
 \begin{tikzpicture}[pilot dag]
@@ -550,7 +637,7 @@ accounting for instrumental calibration and flux uncertainty.
     \textbf{Fixed variance inputs}\\ \(f_j^{\rm plug},\ \sigma_{f,j}\)};
 
   \node[dag point] (cal) at (3.85,2.85) {};
-  \node[dag label,below right=4pt and 5pt of cal] {\textbf{Calibrated flux \(\widehat F_j\)}};
+  \node[dag label,below right=4pt and 5pt of cal] {\textbf{Chip-corrected model flux \(\widehat F_j\)}};
   \node[dag point] (var) at (10.88,2.85) {};
   \node[dag label,below right=4pt and 5pt of var] {\textbf{Variance \(V_j\)}};
   \node[dag observed] (obs) at (7.36,0.80) {\textbf{Observed epoch flux \(f_j\)}};
@@ -564,7 +651,7 @@ accounting for instrumental calibration and flux uncertainty.
 \end{tikzpicture}
 \caption{From model flux to the observed epoch flux. The epoch's band
 and chip group select the calibration and scale. The model evaluates the
-Gaussian mixture with mean \(\widehat F_j\) and component variances
+Gaussian mixture with chip-corrected mean \(\widehat F_j\) and component variances
 \(V_j\) and \(100V_j\) at the observed \(f_j\). The recorded flux also
 supplies the fixed value \(f_j^{\rm plug}\) used in the variance
 calculation. The parameters for the light curve enter this diagram
@@ -572,7 +659,7 @@ through \(F_j\).}
 \label{fig:dag-observed}
 \end{figure}
 
-\paragraph{Calibrated flux \(\widehat F_j\).}
+\paragraph{Chip-corrected model flux \(\widehat F_j\).}
 For each object and band, \src{src/dgsn/stan/chip_groups.py} groups the
 epochs by field and readout channel. A group with the most epochs is the
 reference. For each other group \(h\), the expected flux is
@@ -585,6 +672,13 @@ Reference groups have \(\widehat F_j=F_j\). The fixed fractional widths
 in \(g,r,i\) are \(0.0261,0.0170,0.0196\) and the additive widths are
 \(584,1412,123\) in archive flux units.
 
+These widths come from a variance-components fit to flux differences
+between same-band exposures of the same supernova taken within 72 minutes.
+Pairs within one chip group constrain exposure noise. Pairs spanning chip
+groups also constrain the fractional scale and additive offset. The fit
+used 12,111 disjoint \(g/r\) pairs and 795 \(i\)-band pairs
+(\src{scripts/multifield_pairs.py}, \src{scripts/multifield_varcomp.py}).
+
 \paragraph{Flux variance \(V_j\).}
 The reported measurement variance and fitted band floor add in
 quadrature. With recorded flux \(f_j\), reported error \(\sigma_{f,j}\),
@@ -596,9 +690,8 @@ and fitted scatter \(\sigma_{b(j)}\), the nominal variance is
 This branch gives the scatter parameter leverage on the epoch weights
 and normalization. The floor describes epoch-level discrepancies.
 
-\paragraph{Likelihood of the full DAG.}
 Each epoch contributes a two-component Gaussian mixture with a
-common calibrated mean. The broad component has one percent weight and
+common chip-corrected mean. The broad component has one percent weight and
 ten times the nominal standard deviation. Conditional on the parameters
 and fixed variance inputs, the fitted likelihood factorizes over epochs:
 \begin{align}
@@ -667,11 +760,11 @@ the log prior, and a gauge term, up to a constant:
 The prior is zero outside its support. The gauge term is present in
 extended \(g/r\):
 \[
- \ell_{\rm gauge}=\log\lVert G_v a\rVert+\log\lVert G_s c_e\rVert .
+ \ell_{\rm gauge}=\log\lVert G_v^{*}\boldsymbol a\rVert+\log\lVert G^{*}\boldsymbol{c}_e\rVert .
 \]
-The turning mode \(c_e=(c_0,c^{\mathsf T})^{\mathsf T}\) satisfies
-\(c_e^{\mathsf T}G_s c_e=1\). Here \(G_s\) is the Gram matrix of
-\((1,P(u))\) in \(\dd s\) over the pilot gauge interval \([-6,+5]\) mag.
+The turning mode \(\boldsymbol{c}_e=(c_0,\boldsymbol{c}^{\mathsf T})^{\mathsf T}\) satisfies
+\(\boldsymbol{c}_e^{\mathsf T}G^{*}\boldsymbol{c}_e=1\). Here \(G^{*}\) is the Gram matrix of
+\((1,\boldsymbol{P}(u))\) in \(\dd s\) over the pilot gauge interval \([-6,+5]\) mag.
 The gauge term accounts for the volume element when each mean coefficient vector is
 decomposed into a component along its normalized departure mode and a
 component in the transverse hyperplane. Both mean-curve models have
@@ -776,5 +869,55 @@ left in place. Extinction correction belongs to downstream scoring,
 alongside the population intrinsic dispersion in standardized magnitude.
 That dispersion is separate from the \(\sigma_b\) terms in the epoch
 likelihood.
+
+
+\paragraph{Clamp usage in the pilot.}
+Across all 4,000 retained draws per model, the table counts draw--epoch
+pairs with \(p_j\) or \(s_j\) outside the relevant evaluation interval
+before applying that coordinate's clamp. The arclength is computed after
+the phase clamp. The percentages use all retained draw--epoch pairs for
+each model as the denominator.
+\begin{center}
+\begin{tabular}{lrr}
+\toprule
+Fit & Phase outside \([-20,45]\) d & Arclength outside its interval \\
+\midrule
+Plain \(g/r\) & \(12{,}266\) \((0.059\%)\) & \(325{,}460\) \((1.558\%)\) \\
+Extended \(g/r\) & \(34{,}638\) \((0.166\%)\) & \(290{,}579\) \((1.391\%)\) \\
+\(g/r/i\) & \(6{,}538\) \((0.030\%)\) & \(202{,}447\) \((0.933\%)\) \\
+\bottomrule
+\end{tabular}
+\end{center}
+The phase clamp limits some evaluations in every fit. The largest
+change in the phase coordinate was \(2.93\) rest-frame days in
+extended \(g/r\). Every retained draw in every fit contains at least
+one epoch whose arclength is outside the turning interval, so the
+tangent continuation is used throughout posterior sampling.
+These counts measure use of the clamps under the fitted models.
+Changes to posterior estimates would require a comparison fit.
+
+\paragraph{Clamping and continuation.}
+Both traversal models use the same soft clamp as phase to map \(s_j\)
+into \(\widehat s_j\) within \([s_{\min},s_{\max}]\). The resulting
+coordinate \(u_j=\operatorname{asinh}(\widehat s_j/\delta)\) stays
+within the interval on which the turning basis is normalized. The transition scale is
+\(0.009\) mag in the two-band fits and \(0.013\) mag in the three-band
+fit, using \(\epsilon_s=10^{-3}\).
+The signed continuation distance is \(r_{s,j}=s_j-\widehat s_j\).
+The traversal supplies \(u_j\) and \(r_{s,j}\) to the model-flux
+calculation in Section~\ref{sec:model-flux}.
+
+\begin{center}
+\begin{tabular}{lcc}
+\toprule
+Fit & Arclength scale \(\delta\) (mag) & Turning interval (mag) \\
+\midrule
+Plain \(g/r\) & \(0.05\) & \([-4.5,4.5]\) \\
+Extended \(g/r\) & \(0.005\) & \([-4.5,4.5]\) \\
+\(g/r/i\) & \(0.05\) & \([-6.5,6.5]\) \\
+\bottomrule
+\end{tabular}
+\end{center}
+
 
 \end{document}
