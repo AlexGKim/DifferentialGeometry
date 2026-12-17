@@ -617,12 +617,14 @@ entry \(m_j\) gives the model flux \(F_j=10^{-0.4(m_j-30)}\) at the archive zero
 \subsection{Observed flux}
 \label{sec:observed-flux}
 
-The observation model describes how the predicted flux is measured,
-accounting for instrumental calibration and flux uncertainty.  There is evidence
-that the reported uncertainties are underestimated.  One such indicator
-is that the same supernova
-observed on different chips on the same night can have large offsets. Extra
-instrumental sources of error are thus modeled.
+The observation model describes how the predicted flux is measured.
+Beyond the archive errors \(\sigma_{f,j}\), the likelihood includes two
+sources of scatter. The first is instrumental. Same-band exposures of one
+supernova taken within 72 minutes on different fields or readout channels
+disagree by more than their errors. A fractional scale and an additive offset
+per chip group describe this. The second is a per-band model-error floor
+\(\sigma_b\), a fractional term for the mismatch between the shared model
+curve and an individual supernova's light curve.
 
 % DAG 5. Calibration and variance specify the likelihood for observed f_j.
 \begin{figure}[H]
@@ -689,8 +691,8 @@ and fitted scatter \(\sigma_{b(j)}\), the nominal variance is
  V_j=\sigma_{f,j}^{\,2}
      +\bigl(0.4\ln(10)\,\sigma_{b(j)} f_j\bigr)^2 .
 \]
-This branch gives the scatter parameter leverage on the epoch weights
-and normalization. The floor describes epoch-level discrepancies.
+Without the floor, the fit would be driven by the best-measured epochs,
+whose fractional errors are far below the model's accuracy.
 
 Each epoch contributes a two-component Gaussian mixture with a
 common chip-corrected mean. The broad component has one percent weight and
