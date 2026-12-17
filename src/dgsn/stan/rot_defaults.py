@@ -11,7 +11,9 @@ from pathlib import Path
 
 ROT_DEFAULTS = {"mix_eps": 0.0, "mix_k": 10.0, "xpsi_box": 20.0,
                 # 2026-12-05 per-chip calibration: no groups is the old density
-                "N_grp": 0, "zp_sd": [0.0, 0.0], "off_sd": [0.0, 0.0]}
+                "N_grp": 0, "zp_sd": [0.0, 0.0], "off_sd": [0.0, 0.0],
+                # 2026-12-16 straight continuation past the turning range: off is the old density
+                "lin_ext": 0}
 
 
 def with_rot_defaults(d):

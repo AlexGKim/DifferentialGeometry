@@ -185,7 +185,11 @@ functions {
   }
 
   // log of the flux taper of Eq. (soft): softplus at eps_t/10, turn-off eps_t.
+  // eps_t = 0 turns the taper off (weight 1 for every epoch): the data window
+  // is then fixed by the catalogue t0 alone and a shift of delta_t cannot drop
+  // epochs from the likelihood (2026-12-13).
   real log_taper(real w, real eps_t) {
+    if (eps_t == 0) return 0;
     real e = softplus(-w, eps_t / 10) + softplus(w - 1, eps_t / 10);
     return -square(e / eps_t);
   }
@@ -1004,7 +1008,7 @@ functions {
                    int m, int J, vector edges_v, matrix Xv_nodes, vector jacw_v,
                    vector edges_u, matrix Xu_nodes, vector jacw_u,
                    vector xg, vector wg, row_vector P0, matrix T,
-                   row_vector anchor, real mix_eps, real mix_k) {
+                   row_vector anchor, real mix_eps, real mix_k, int lin_ext) {
     real total = 0;
     for (n in sn) {
       int lo = start[n];
@@ -1015,9 +1019,387 @@ functions {
           Kq, vlo, vhi, delta_p, Kpsi, ulo, uhi, delta, m, J,
           edges_v, Xv_nodes, jacw_v, edges_u, Xu_nodes, jacw_u, xg, wg, P0, T,
           anchor);
+      if (lin_ext == 1) {   // straight continuation past [smin, smax] (2026-12-16), as rot_mean3:
+        // epochs at s outside the turning range sit on the end tangent, C(s_hat) + (s - s_hat) T(s_hat)
+        int Nn = hi - lo + 1;
+        vector[Kpsi - 1] Tpc = T * (d + x_psi[n] * c);
+        real off = -pi() / 2 - P0 * Tpc;
+        real ca = cos(alpha[n]);
+        real sa = sin(alpha[n]);
+        for (k in 1:Nn) {
+          real r = lf[k, 3] - lf[k, 4];
+          if (r != 0) {
+            real pe = off + legendre_series(rep_vector(u_of_s(lf[k, 4], delta), 1), Tpc, ulo, uhi)[1];
+            real tx = cos(pe);
+            real ty = sin(pe);
+            real dm = band[lo + k - 1] == 1 ? r * (ca * tx - sa * ty) : r * (sa * tx + ca * ty);
+            lf[k, 1] += -0.4 * log(10) * dm;
+          }
+        }
+      }
       total += neg2_loglike_mix(f[lo:hi], sig_f[lo:hi],
                                 g_scale[lo:hi] .* exp(lf[:, 1]) + g_add[lo:hi],
                                 exp(lf[:, 2]), sfrac[lo:hi], mix_eps, mix_k);
+    }
+    return -0.5 * total;
+  }
+
+  // ---- g/r/i on one mean curve (2026-12-12) ------------------------------
+  // stan/rot_mean3.stan: the curve in (g, r, i) magnitude space, its unit
+  // tangent (cos th cos psi, cos th sin psi, sin th) with psi the in-plane
+  // angle of Eq. (tangangle) and th the elevation toward the i axis.  Both
+  // are expanded on the turning basis, constants carried beside it:
+  // psi = -pi/2 + d0 + Xu d, th = e0 + Xu e.  th = 0 is the g/r curve.  No
+  // departure modes, so the tables below are global and built once per
+  // density evaluation rather than once per supernova.
+
+  // Integral of the three tangent components from 0 to every edge: (2m+1) x 3.
+  matrix curve3_prefix(vector d, real d0, vector e, real e0,
+                       matrix Xu_nodes, vector jacw_u, int m, int J) {
+    vector[rows(Xu_nodes)] psi = -pi() / 2 + d0 + Xu_nodes * d;
+    vector[rows(Xu_nodes)] th = e0 + Xu_nodes * e;
+    matrix[2 * m + 1, 3] C;
+    C[:, 1] = prefix_from_zero(cos(th) .* cos(psi) .* jacw_u, m, J);
+    C[:, 2] = prefix_from_zero(cos(th) .* sin(psi) .* jacw_u, m, J);
+    C[:, 3] = prefix_from_zero(sin(th) .* jacw_u, m, J);
+    return C;
+  }
+
+  // gamma(s) for arclengths s: the prefix to the panel edge plus a fresh
+  // J-point rule over the remainder, as curve_fast.  N x 3.
+  matrix curve3_at(vector s, matrix C3, vector d, real d0, vector e, real e0,
+                   real ulo, real uhi, real delta, vector edges_u,
+                   vector xg, vector wg, row_vector P0, matrix T) {
+    int N = rows(s);
+    int J = rows(xg);
+    matrix[N, 3] g;
+    vector[rows(d)] Td = T * d;
+    vector[rows(e)] Te = T * e;
+    real offp = -pi() / 2 + d0 - P0 * Td;
+    real offt = e0 - P0 * Te;
+    vector[N] u;
+    vector[N] e0u;
+    array[N] int q;
+    for (i in 1:N) {
+      u[i] = u_of_s(s[i], delta);
+      q[i] = panel_of(u[i], edges_u);
+      e0u[i] = edges_u[q[i]];
+    }
+    {
+      row_vector[N] hw = 0.5 * (u - e0u)';
+      matrix[J, N] Un = rep_matrix(0.5 * (u + e0u)', J) + xg * hw;
+      vector[J * N] uf = to_vector(Un);
+      vector[J * N] ps = offp + legendre_series(uf, Td, ulo, uhi);
+      vector[J * N] ts = offt + legendre_series(uf, Te, ulo, uhi);
+      vector[J * N] jc = cosh(uf);
+      row_vector[N] sw = hw * delta;
+      matrix[J, N] X = to_matrix(jc .* cos(ts) .* cos(ps), J, N);
+      matrix[J, N] Y = to_matrix(jc .* cos(ts) .* sin(ps), J, N);
+      matrix[J, N] Z = to_matrix(jc .* sin(ts), J, N);
+      g[:, 1] = C3[q, 1] + ((wg' * X) .* sw)';
+      g[:, 2] = C3[q, 2] + ((wg' * Y) .* sw)';
+      g[:, 3] = C3[q, 3] + ((wg' * Z) .* sw)';
+    }
+    return g;
+  }
+
+  // Straight continuation past the turning range (2026-12-14): an epoch whose
+  // arclength s lies outside [smin, smax] sits at C(s_hat) + (s - s_hat) T(s_hat),
+  // on the end tangent, rather than on the end point.  g is curve3_at(s_hat, ...).
+  matrix curve3_ext(vector s, vector s_hat, matrix g, vector d, real d0, vector e, real e0,
+                    real ulo, real uhi, real delta, row_vector P0, matrix T) {
+    int N = rows(s);
+    matrix[N, 3] out = g;
+    vector[rows(d)] Td = T * d;
+    vector[rows(e)] Te = T * e;
+    real offp = -pi() / 2 + d0 - P0 * Td;
+    real offt = e0 - P0 * Te;
+    vector[N] u;
+    for (i in 1:N) u[i] = u_of_s(s_hat[i], delta);
+    {
+      vector[N] pe = offp + legendre_series(u, Td, ulo, uhi);
+      vector[N] te = offt + legendre_series(u, Te, ulo, uhi);
+      vector[N] r = s - s_hat;
+      out[:, 1] += r .* cos(te) .* cos(pe);
+      out[:, 2] += r .* cos(te) .* sin(pe);
+      out[:, 3] += r .* sin(te);
+    }
+    return out;
+  }
+
+  // ---- Pole-free tangent with g maximum at s = 0 by construction (2026-12-15) ----
+  // T = v / |v|, v = (s / sqrt(s^2 + a^2), P(u), Q(u)), s = delta sinh u,
+  // P = d0 + anchored series in d, Q = e0 + anchored series in e.  The g
+  // component has the sign of s, so the g magnitude has exactly one turning
+  // point, a maximum, at s = 0.  No angles, so no pole; singular only at v = 0
+  // (s = 0 and P(0) = Q(0) = 0).  jax/dgsn_jax_mean3.py tvec_T is the mirror.
+  matrix tvec_T(vector u, vector P, vector Q, real delta, real a) {
+    int N = rows(u);
+    matrix[N, 3] T;
+    vector[N] s = delta * sinh(u);
+    vector[N] vg = s ./ sqrt(square(s) + square(a));
+    vector[N] nr = sqrt(square(vg) + square(P) + square(Q));
+    T[:, 1] = vg ./ nr;
+    T[:, 2] = P ./ nr;
+    T[:, 3] = Q ./ nr;
+    return T;
+  }
+
+  matrix curve3v_prefix(vector d, real d0, vector e, real e0, matrix Xu_nodes,
+                        vector u_nodes, vector jacw_u, int m, int J, real delta, real a) {
+    matrix[rows(Xu_nodes), 3] Tn = tvec_T(u_nodes, d0 + Xu_nodes * d, e0 + Xu_nodes * e, delta, a);
+    matrix[2 * m + 1, 3] C;
+    for (k in 1:3) C[:, k] = prefix_from_zero(Tn[:, k] .* jacw_u, m, J);
+    return C;
+  }
+
+  matrix curve3v_at(vector s, vector s_hat, matrix C3, vector d, real d0, vector e, real e0,
+                    real ulo, real uhi, real delta, vector edges_u, vector xg, vector wg,
+                    row_vector P0, matrix T, int lin_ext, real a) {
+    int N = rows(s_hat);
+    int J = rows(xg);
+    matrix[N, 3] g;
+    vector[rows(d)] Td = T * d;
+    vector[rows(e)] Te = T * e;
+    real offp = d0 - P0 * Td;
+    real offt = e0 - P0 * Te;
+    vector[N] u;
+    vector[N] e0u;
+    array[N] int q;
+    for (i in 1:N) {
+      u[i] = u_of_s(s_hat[i], delta);
+      q[i] = panel_of(u[i], edges_u);
+      e0u[i] = edges_u[q[i]];
+    }
+    {
+      row_vector[N] hw = 0.5 * (u - e0u)';
+      matrix[J, N] Un = rep_matrix(0.5 * (u + e0u)', J) + xg * hw;
+      vector[J * N] uf = to_vector(Un);
+      matrix[J * N, 3] Tq = tvec_T(uf, offp + legendre_series(uf, Td, ulo, uhi),
+                                   offt + legendre_series(uf, Te, ulo, uhi), delta, a);
+      vector[J * N] jc = cosh(uf);
+      row_vector[N] sw = hw * delta;
+      for (k in 1:3) {
+        matrix[J, N] X = to_matrix(jc .* Tq[:, k], J, N);
+        g[:, k] = C3[q, k] + ((wg' * X) .* sw)';
+      }
+    }
+    if (lin_ext == 1) {
+      matrix[N, 3] Te3 = tvec_T(u, offp + legendre_series(u, Td, ulo, uhi),
+                                offt + legendre_series(u, Te, ulo, uhi), delta, a);
+      g += diag_pre_multiply(s - s_hat, Te3);
+    }
+    return g;
+  }
+
+  // ---- Pole-free tangent: rotation-minimising (Bishop) frame (2026-12-14) ----
+  // jax/bishop.py is the mirror.  Frame F = [T, N1, N2] from g maximum (u = 0),
+  // T0 at the anchor angles (psi0 = -pi/2 + d0, th0 = e0), N1 = unit(e_i x T0),
+  // N2 = T0 x N1; F' = F A(u) with T' = k1 N1 + k2 N2, N1' = -k1 T, N2' = -k2 T,
+  // k1 = d/du (Td . P(u)), k2 = d/du (Te . P(u)) on the anchored series.
+  // Uniform grid of 2 nb steps on [ulo, uhi] = [-uhi, uhi], fourth-order Magnus,
+  // corrected trapezoid for C, cubic Hermite at the epochs.
+
+  vector cross3(vector a, vector b) {
+    return [a[2] * b[3] - a[3] * b[2], a[3] * b[1] - a[1] * b[3], a[1] * b[2] - a[2] * b[1]]';
+  }
+
+  matrix skew_exp(vector w) {
+    real t2 = dot_self(w);
+    real a;
+    real b;
+    matrix[3, 3] K = [[0, -w[3], w[2]], [w[3], 0, -w[1]], [-w[2], w[1], 0]];
+    if (t2 < 1e-12) {
+      a = 1 - t2 / 6;
+      b = 0.5 - t2 / 24;
+    } else {
+      real t = sqrt(t2);
+      a = sin(t) / t;
+      b = (1 - cos(t)) / t2;
+    }
+    return diag_matrix(rep_vector(1, 3)) + a * K + b * (K * K);
+  }
+
+  // (k1, k2) at u: derivative rows of degrees 1..n
+  vector bishop_kappa(real u, vector Td, vector Te, real ulo, real uhi) {
+    int n = rows(Td);
+    row_vector[n + 1] D = legendre_deriv_row(u, n + 1, ulo, uhi);
+    return [D[2:(n + 1)] * Td, D[2:(n + 1)] * Te]';
+  }
+
+  // Node table, (2 nb + 1) x 6: C (columns 1-3) and f = dC/du (4-6) at u_j = h (j - nb - 1).
+  matrix bishop_table(vector Td, vector Te, real d0, real e0, real ulo, real uhi,
+                      real delta, int nb) {
+    real h = uhi / nb;
+    real G1 = 0.5 - sqrt(3) / 6;
+    real G2 = 0.5 + sqrt(3) / 6;
+    int NN = 2 * nb + 1;
+    array[NN] matrix[3, 3] F;
+    matrix[NN, 6] out;
+    real ps0 = -pi() / 2 + d0;
+    vector[3] T0 = [cos(e0) * cos(ps0), cos(e0) * sin(ps0), sin(e0)]';
+    vector[3] N1 = [-T0[2], T0[1], 0]';
+    N1 = N1 / sqrt(dot_self(N1));
+    {
+      vector[3] N2 = cross3(T0, N1);
+      F[nb + 1] = append_col(append_col(T0, N1), N2);
+    }
+    for (side in 1:2) {
+      real sg = side == 1 ? 1.0 : -1.0;
+      real hh = sg * h;
+      for (j in 0:(nb - 1)) {
+        vector[2] ka = bishop_kappa(sg * h * (j + G1), Td, Te, ulo, uhi);
+        vector[2] kb = bishop_kappa(sg * h * (j + G2), Td, Te, ulo, uhi);
+        vector[3] a1 = [0, -ka[2], ka[1]]';
+        vector[3] a2 = [0, -kb[2], kb[1]]';
+        vector[3] Om = hh / 2 * (a1 + a2) + (sqrt(3) / 12) * square(hh) * cross3(a1, a2);
+        if (side == 1)
+          F[nb + 2 + j] = F[nb + 1 + j] * skew_exp(Om);
+        else
+          F[nb - j] = F[nb + 1 - j] * skew_exp(Om);
+      }
+    }
+    {
+      matrix[NN, 3] fv;
+      matrix[NN, 3] fp;
+      for (j in 1:NN) {
+        real u = h * (j - nb - 1);
+        vector[2] k = bishop_kappa(u, Td, Te, ulo, uhi);
+        vector[3] Tj = F[j][:, 1];
+        vector[3] Tp = k[1] * F[j][:, 2] + k[2] * F[j][:, 3];
+        fv[j] = (Tj * delta * cosh(u))';
+        fp[j] = (Tp * delta * cosh(u) + Tj * delta * sinh(u))';
+      }
+      out[nb + 1, 1:3] = rep_row_vector(0, 3);
+      for (j in (nb + 1):(NN - 1))
+        out[j + 1, 1:3] = out[j, 1:3] + h / 2 * (fv[j] + fv[j + 1]) + square(h) / 12 * (fp[j] - fp[j + 1]);
+      for (i in 1:nb) {
+        int j = nb + 1 - i;
+        out[j, 1:3] = out[j + 1, 1:3] - (h / 2 * (fv[j] + fv[j + 1]) + square(h) / 12 * (fp[j] - fp[j + 1]));
+      }
+      out[:, 4:6] = fv;
+    }
+    return out;
+  }
+
+  // C at arclengths s (inside [smin, smax]), N x 3; and with deriv = 1 the unit tangent.
+  matrix bishop_at(vector s, matrix BT, real ulo, real uhi, real delta, int nb, int deriv) {
+    int N = rows(s);
+    real h = uhi / nb;
+    matrix[N, 3] g;
+    for (n in 1:N) {
+      real ue = u_of_s(s[n], delta);
+      // step i: node u_i = h (i - nb - 1) <= ue < u_{i+1}, by bisection (ue is a parameter)
+      int lo = 1;
+      int hi = 2 * nb;
+      while (lo < hi) {
+        int mid = (lo + hi + 1) %/% 2;
+        if (h * (mid - nb - 1) <= ue) lo = mid; else hi = mid - 1;
+      }
+      int i = lo;
+      {
+        real t = (ue - h * (i - nb - 1)) / h;
+        if (deriv == 0) {
+          g[n] = (2 * t ^ 3 - 3 * t ^ 2 + 1) * BT[i, 1:3] + (t ^ 3 - 2 * t ^ 2 + t) * h * BT[i, 4:6]
+                 + (-2 * t ^ 3 + 3 * t ^ 2) * BT[i + 1, 1:3] + (t ^ 3 - t ^ 2) * h * BT[i + 1, 4:6];
+        } else {
+          real d00 = 6 * t ^ 2 - 6 * t;
+          row_vector[3] v = d00 * BT[i, 1:3] / h + (3 * t ^ 2 - 4 * t + 1) * BT[i, 4:6]
+                            - d00 * BT[i + 1, 1:3] / h + (3 * t ^ 2 - 2 * t) * BT[i + 1, 4:6];
+          g[n] = v / sqrt(dot_self(v));
+        }
+      }
+    }
+    return g;
+  }
+
+  // arclength_fast with the prefix table Cv passed in (the mean traversal is
+  // global) and x_s already carrying the anchor, x_s_a = x_s - anchor . b.
+  vector arclength_mean(vector p, real x_s_a, vector Cv, vector b,
+                        real vlo, real vhi, real delta_p, vector edges_v,
+                        vector xg, vector wg) {
+    int N = rows(p);
+    int J = rows(xg);
+    vector[N] v;
+    vector[N] e0;
+    vector[N] Cq;
+    for (i in 1:N) {
+      v[i] = v_of_p(p[i], delta_p);
+      int q = panel_of(v[i], edges_v);
+      e0[i] = edges_v[q];
+      Cq[i] = Cv[q];
+    }
+    {
+      row_vector[N] hw = 0.5 * (v - e0)';
+      matrix[J, N] Vn = rep_matrix(0.5 * (v + e0)', J) + xg * hw;
+      vector[J * N] vf = to_vector(Vn);
+      vector[J * N] gq = exp(legendre_series(vf, b, vlo, vhi)) .* cosh(vf);
+      row_vector[N] part = (delta_p * wg') * to_matrix(gq, J, N);
+      return exp(x_s_a) * (Cq + (part .* hw)');
+    }
+  }
+
+  // -1/2 (-2 ln L) over a slice of supernovae, mixture likelihood and per-chip
+  // calibration as partial_sum_floor_rot_mix.  Placement: g = gamma_g + m_peak,
+  // r = gamma_r + m_peak - colr, i = gamma_i + m_peak - colr - cri, so colr is
+  // g - r and cri is r - i at the anchor.
+  real partial_sum_mean3(array[] int sn, int first, int last,
+                   vector dt, vector f, vector sig_f, vector sfrac,
+                   vector g_scale, vector g_add, array[] int band,
+                   array[] int start, array[] int stop, vector z,
+                   vector m_peak, vector colr, vector cri, vector x_s_a, vector delta_t,
+                   vector Cv, vector b, matrix C3, vector d, real d0, vector e, real e0,
+                   real pmin, real pmax, real smin, real smax,
+                   real eps, real eps_t, real eps_s, real zp,
+                   real vlo, real vhi, real delta_p, vector edges_v,
+                   real ulo, real uhi, real delta, vector edges_u,
+                   vector xg, vector wg, row_vector P0, matrix T,
+                   real mix_eps, real mix_k, int lin_ext, int chart_rot, matrix Rchart,
+                   int bishop, int bish_n, matrix BT, int tvec, real tvec_a) {
+    real total = 0;
+    for (n in sn) {
+      int lo = start[n];
+      int hi = stop[n];
+      int Nn = hi - lo + 1;
+      vector[Nn] p_hat;
+      vector[Nn] lw;
+      vector[Nn] s_hat;
+      vector[Nn] lf;
+      for (i in 1:Nn) {
+        real w = ((dt[lo + i - 1] - delta_t[n]) / (1 + z[n]) - pmin) / (pmax - pmin);
+        p_hat[i] = pmin + (pmax - pmin) * clamp01(w, eps);
+        lw[i] = log_taper(w, eps_t);
+      }
+      vector[Nn] s = arclength_mean(p_hat, x_s_a[n], Cv, b, vlo, vhi, delta_p,
+                                    edges_v, xg, wg);
+      for (i in 1:Nn)
+        s_hat[i] = smin + (smax - smin) * clamp01((s[i] - smin) / (smax - smin), eps_s);
+      {
+        matrix[Nn, 3] g;
+        if (tvec == 1) {     // pole-free tangent, g max at s = 0 (2026-12-15)
+          g = curve3v_at(s, s_hat, C3, d, d0, e, e0, ulo, uhi, delta, edges_u, xg, wg, P0, T, lin_ext, tvec_a);
+        } else if (bishop == 1) {   // pole-free frame (2026-12-14)
+          g = bishop_at(s_hat, BT, ulo, uhi, delta, bish_n, 0);
+          if (lin_ext == 1)
+            g += diag_pre_multiply(s - s_hat, bishop_at(s_hat, BT, ulo, uhi, delta, bish_n, 1));
+        } else {
+          g = curve3_at(s_hat, C3, d, d0, e, e0, ulo, uhi, delta, edges_u, xg, wg, P0, T);
+          if (lin_ext == 1)
+            g = curve3_ext(s, s_hat, g, d, d0, e, e0, ulo, uhi, delta, P0, T);
+        }
+        if (chart_rot == 1 && bishop == 0 && tvec == 0)   // chart frame -> (g, r, i): the (psi, th) pole off the curve (2026-12-14)
+          g = g * Rchart';
+        for (i in 1:Nn) {
+          int bd = band[lo + i - 1];
+          real mag = bd == 1 ? g[i, 1] + m_peak[n]
+                   : (bd == 2 ? g[i, 2] + m_peak[n] - colr[n]
+                              : g[i, 3] + m_peak[n] - colr[n] - cri[n]);
+          lf[i] = -0.4 * log(10) * (mag - zp);
+        }
+      }
+      total += neg2_loglike_mix(f[lo:hi], sig_f[lo:hi],
+                                g_scale[lo:hi] .* exp(lf) + g_add[lo:hi],
+                                exp(lw), sfrac[lo:hi], mix_eps, mix_k);
     }
     return -0.5 * total;
   }

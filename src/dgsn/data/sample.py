@@ -131,9 +131,12 @@ SPLIT_SEED = 1
 N_VALID_PER_FIFTH = 22
 
 
-def training_split(seed: int = SPLIT_SEED, root: Path | None = None) -> tuple[list[str], list[str]]:
+def training_split(seed: int = SPLIT_SEED, root: Path | None = None,
+                   anchored_only: bool = True) -> tuple[list[str], list[str]]:
     """``(train, valid)`` names.  The analysis sample ordered by x1 and cut
-    into fifths; ``N_VALID_PER_FIFTH`` drawn from each without replacement."""
+    into fifths; ``N_VALID_PER_FIFTH`` drawn from each without replacement;
+    then, unless ``anchored_only`` is False, objects that fail
+    ``peak_anchored`` are dropped from either list."""
     s = analysis_sample(root=root).sort_values("x1")
     fifths = np.array_split(s.index.to_numpy(), 5)
     rng = np.random.default_rng(seed)
@@ -141,7 +144,60 @@ def training_split(seed: int = SPLIT_SEED, root: Path | None = None) -> tuple[li
     for names in fifths:
         valid += sorted(rng.choice(names, N_VALID_PER_FIFTH, replace=False).tolist())
     train = sorted(set(s.index) - set(valid))
-    return train, sorted(valid)
+    if not anchored_only:
+        return train, sorted(valid)
+    anchored = peak_anchored(s, root)
+    return [n for n in train if anchored[n]], sorted(n for n in valid if anchored[n])
+
+
+def peak_anchored(sample: pd.DataFrame, root: Path | None = None) -> pd.Series:
+    """True where at least one likelihood epoch, ``g`` or ``r``, precedes the
+    archive's ``t0``.  The archive fits SALT2 on ``g``, ``r`` and ``i``, so its
+    coverage flag can pass on ``i`` alone; ZTF18aamlhee has nine ``i`` epochs
+    from -7 d but no ``g`` or ``r`` before +16.9 d, and with nothing to place
+    its peak a Stage 4 chain moved it 33 d early, out of the phase range.
+    Applied after the split is drawn, so the validation draw is unchanged."""
+    from dgsn.data.epochs import likelihood_epochs
+
+    return pd.Series({n: bool((likelihood_epochs(n, sample.loc[n].t0, sample.loc[n].redshift, root)["dt"] < 0).any())
+                      for n in sample.index})
+
+
+def i_coverage(name: str, t0: float, z: float, root: Path | None = None) -> dict[str, int]:
+    """``i`` coverage inside the selection window: detections (S/N > 5), and
+    good epochs before ``t0`` and at the second maximum, +15 to +35 d."""
+    lc = light_curve(name, root)
+    phase = (lc.mjd - t0) / (1 + z)
+    ok = (((lc.flag.astype(int) & QUALITY_MASK) == 0) & (lc["filter"] == "ztfi")
+          & (phase >= PHASE_WINDOW[0]) & (phase <= PHASE_WINDOW[1]))
+    return dict(i_det=int((ok & (lc.flux / lc.flux_err > MIN_SNR)).sum()),
+                i_pre=int((ok & (phase < 0)).sum()),
+                i_2nd=int((ok & (phase > 15) & (phase < 35)).sum()))
+
+
+def i_rich(c: dict[str, int]) -> bool:
+    """The g/r/i test bed's requirement: five detections, one before peak and
+    two at the second maximum."""
+    return c["i_det"] >= 5 and c["i_pre"] >= 1 and c["i_2nd"] >= 2
+
+
+def iband_sample(n_per_fifth: int = 12, seed: int = SPLIT_SEED,
+                 root: Path | None = None) -> list[str]:
+    """The g/r/i comparison's training objects (2026-12-12): ``n_per_fifth``
+    per fifth of x1 from the training split, all ``i_rich``; deterministic."""
+    train, _ = training_split(seed, root)
+    s = analysis_sample(root=root).loc[train]
+    fifth = x1_fifth(s)
+    rng = np.random.default_rng(seed)
+    out: list[str] = []
+    for q in range(5):
+        names = s.index[fifth == q].to_numpy()
+        rng.shuffle(names)
+        good = [n for n in names if i_rich(i_coverage(n, s.loc[n].t0, s.loc[n].redshift, root))]
+        if len(good) < n_per_fifth:
+            raise ValueError(f"fifth {q} has {len(good)} i-rich training objects, wanted {n_per_fifth}")
+        out += good[:n_per_fifth]
+    return out
 
 
 def split_hash(names: list[str]) -> str:
@@ -164,7 +220,7 @@ def stage3_sample(n_per_fifth: int = 6, seed: int = SPLIT_SEED, min_g_prepeak: i
     pre-peak g coverage, as the stage-2 pick does; deterministic."""
     from dgsn.data.epochs import likelihood_epochs
 
-    train, _ = training_split(seed, root)
+    train, _ = training_split(seed, root, anchored_only=False)   # the pick predates the cut: keep it fixed
     s = analysis_sample(root=root).loc[train]
     fifth = x1_fifth(s)
     rng = np.random.default_rng(seed)

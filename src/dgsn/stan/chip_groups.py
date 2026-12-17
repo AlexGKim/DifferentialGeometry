@@ -22,6 +22,12 @@ import numpy as np
 # against r's offset (worth 49 in 2 dlnL given the offset) and moves by ~10% with the pairing rule.
 ZP_SD = (0.0261, 0.0170)
 OFF_SD = (584.0, 1412.0)
+# (g, r, i) for the g/r/i programs.  i from the same script on the pairs with
+# ztfi added (``multifield_pairs.py --bands ztfg ztfr ztfi``), "all" row,
+# 2026-12-12: 87 blocks, 795 pairs; sc 0.0196, sa 123, the offset not
+# detected (2 dlnL 0.0 given the scale).  g and r keep their recorded values.
+ZP_SD_GRI = ZP_SD + (0.0196,)
+OFF_SD_GRI = OFF_SD + (123.0,)
 
 
 def chip_groups(groups, bands) -> tuple[np.ndarray, int]:

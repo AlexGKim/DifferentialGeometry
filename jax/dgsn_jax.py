@@ -83,6 +83,7 @@ def build(d):
     # per-chip calibration (rot_xgq data block, 2026-12-05): grp 0 = reference group, no term
     N_grp = int(d.get('N_grp', 0))
     grp = np.asarray(d.get('grp', np.zeros(len(band), int)), int)
+    T_['lin_ext'] = int(d.get('lin_ext', 0))
     T_.update(N_grp=N_grp, fgrp=grp, fgon=(grp > 0), fgi=np.maximum(grp - 1, 0),
               zp_sd=np.asarray(d.get('zp_sd', [0.0, 0.0]), float), off_sd=np.asarray(d.get('off_sd', [0.0, 0.0]), float))
     return T_
@@ -92,6 +93,7 @@ def softplus(x, e):
     z = x / e; return e * (jnp.maximum(z, 0) + jnp.log1p(jnp.exp(-jnp.abs(z))))
 def clamp01(w, e): return softplus(w, e) - softplus(w - 1, e)
 def log_taper(w, et):
+    if et == 0: return jnp.zeros_like(w)      # taper off: stan/dgsn_functions.stan log_taper
     e = softplus(-w, et / 10) + softplus(w - 1, et / 10); return -(e / et) ** 2
 
 def leg_series(x, coef, lo, hi):
@@ -229,20 +231,24 @@ def make_logp(TD, flat=True, chart=None):
     return logp, constrain, dim
 
 
-def flat_loglike(TD, m_peak, colr, x_s, x_p, x_psi, delta_t, alpha, a, b, c, d, sigma_b, z_zp=None, z_off=None):
+def flat_loglike(TD, m_peak, colr, x_s, x_p, x_psi, delta_t, alpha, a, b, c, d, sigma_b, z_zp=None, z_off=None,
+                 per_object=False):
     """Same likelihood as one_sn summed over objects, on the flat epoch list:
-    per-object tables are built by a vmap over objects, then gathered."""
+    per-object tables are built by a vmap over objects, then gathered.
+    c may be (N_sn, Kpsi-1), one turning departure per object, used
+    as is when x_psi = 1.  per_object=True returns the
+    vector of per-object log-likelihoods (mixture likelihood only)."""
     m, J = TD['m'], TD['J']; xg, wg = TD['xg'], TD['wg']
     pmin, pmax = TD['pmin'], TD['pmax']
-    def per_sn(xs, xp, xpsi):
+    def per_sn(xs, xp, xpsi, cn):
         qc = b + xp * a
         C = prefix(jnp.exp(TD['Xv'] @ qc) * TD['jacw_v'], m, J)
-        pc = d + xpsi * c
+        pc = d + xpsi * cn
         psi = -jnp.pi / 2 + TD['Xu'] @ pc
         Cx = prefix(jnp.cos(psi) * TD['jacw_u'], m, J); Cy = prefix(jnp.sin(psi) * TD['jacw_u'], m, J)
         Tpc = TD['T'] @ pc
         return qc, xs - TD['anchor'] @ qc, C, Cx, Cy, Tpc, -jnp.pi / 2 - TD['P0'] @ Tpc
-    qc, xsa, C, Cx, Cy, Tpc, off = jax.vmap(per_sn)(x_s, x_p, x_psi)
+    qc, xsa, C, Cx, Cy, Tpc, off = jax.vmap(per_sn, in_axes=(0, 0, 0, 0 if jnp.ndim(c) == 2 else None))(x_s, x_p, x_psi, c)
     i = TD['sn_id']
     w = ((TD['fdt'] - delta_t[i]) / (1 + TD['z'][i]) - pmin) / (pmax - pmin)
     p_hat = pmin + (pmax - pmin) * clamp01(w, TD['eps'])
@@ -261,6 +267,10 @@ def flat_loglike(TD, m_peak, colr, x_s, x_p, x_psi, delta_t, alpha, a, b, c, d, 
     jc = jnp.cosh(Un) * wg
     gx = Cx[i, q] + (jc * jnp.cos(ps)).sum(1) * hw * TD['delta']
     gy = Cy[i, q] + (jc * jnp.sin(ps)).sum(1) * hw * TD['delta']
+    if TD.get('lin_ext', 0):   # straight continuation past [smin, smax] (2026-12-16), as rot_mean3
+        ue = jnp.arcsinh(s_hat / TD['delta']); rr = s - s_hat
+        pe = off[i] + jax.vmap(lambda x, cf: leg_series(x[None], cf, TD['ulo'], TD['uhi'])[0])(ue, Tpc[i])
+        gx = gx + rr * jnp.cos(pe); gy = gy + rr * jnp.sin(pe)
     ca, sa = jnp.cos(alpha[i]), jnp.sin(alpha[i])
     g0 = ca * gx - sa * gy; g1 = sa * gx + ca * gy
     mag = jnp.where(TD['fisg'], g0 + m_peak[i], g1 + m_peak[i] - colr[i])
@@ -274,6 +284,8 @@ def flat_loglike(TD, m_peak, colr, x_s, x_p, x_psi, delta_t, alpha, a, b, c, d, 
     if TD.get('mix_eps', 0.0) > 0:  # Gaussian core + broad outlier component (weight eps, width k sigma)
         e, k = TD['mix_eps'], TD['mix_k']
         ll = jnp.logaddexp(jnp.log1p(-e) - 0.5 * r2, jnp.log(e) - jnp.log(k) - 0.5 * r2 / k ** 2) - 0.5 * jnp.log(V)
+        if per_object:
+            return jax.ops.segment_sum(jnp.exp(lw) * ll, TD['sn_id'], num_segments=TD['N_sn'])
         return jnp.sum(jnp.exp(lw) * ll)
     if TD.get('nu', 0.0) > 0:      # Student-t measurement error, scale sqrt(V); nu = 1 is Cauchy
         nu = TD['nu']

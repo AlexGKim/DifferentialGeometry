@@ -14,6 +14,9 @@ import numpy as np, pandas as pd
 ap = argparse.ArgumentParser()
 ap.add_argument('--data', required=True); ap.add_argument('--chains', nargs='+', required=True)
 ap.add_argument('--out', required=True)
+ap.add_argument('--drop-chip', action='store_true',
+                help='leave out the per-chip coordinates (z_zp, z_off): the point and metric are those of '
+                     'the density without them, for xgq_scale.py, whose recipe has no chip groups')
 A = ap.parse_args()
 d = json.load(open(A.data))
 BLOCKS = ('w_coef', 'm_peak', 'c_bar', 'c_dev', 'b_0', 'x_s', 'x_p_dev', 'x_psi_dev', 'mu_delta', 'd_dev', 'sigma_b')
@@ -25,8 +28,13 @@ for c in A.chains:
         cols = [h for h in row.index if h == b or h.startswith(b + '.')]
         v = row[cols].to_numpy(float); pt[b] = v.tolist() if (len(v) > 1 or b == 'sigma_b') else float(v[0])
     ad = json.load(open(os.path.join(c, 'adapt.json')))
+    im = list(map(float, ad['inv_metric']))
+    ng = int(d.get('N_grp', 0))
+    if ng and A.drop_chip: im = im[:len(im) - 2 * ng]          # z_zp, z_off are the last 2 N_grp coordinates
+    elif ng:
+        for b in ('z_zp', 'z_off'): pt[b] = row[[h for h in row.index if h.startswith(b + '.')]].to_numpy(float).tolist()
     chains.append(dict(source=os.path.abspath(c), draw=int(row['draw']), lp=float(row['lp__']), point=pt,
-                       stepsize=float(ad['stepsize']), inv_metric=list(map(float, ad['inv_metric']))))
+                       stepsize=float(ad['stepsize']), inv_metric=im))
 seed = dict(data_keys={k: d[k] for k in ('Kc', 'R', 'mix_eps', 'mix_k', 'xpsi_box')},
             checksums={k: float(np.sum(np.asarray(d[k], float))) for k in ('f', 'sig_f', 'dt', 'z')},
             N_sn=d['N_sn'], N=d['N'], chains=chains)

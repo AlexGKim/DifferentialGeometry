@@ -40,7 +40,7 @@ def build(names, k_psi: int, k_q: int, grainsize: int = 1, m_per_side: int = D.M
           prior_shape: int = 0, sigma_q=None, sigma_psi=None, alpha_q=None,
           alpha_psi=None, nu_coef: float = 1.0, free_mean: bool = True,
           k_a=None, k_c=None, d_sd: float = 3.0, rot: bool = False,
-          chip: bool = False) -> dict:
+          chip: bool = False, with_i: bool = False) -> dict:
     """The data block of ``hier.stan`` for the objects ``names``.
 
     ``mode=False`` is for ``hier_nomode.stan``, where Eq. (curvlin) carries no
@@ -52,7 +52,7 @@ def build(names, k_psi: int, k_q: int, grainsize: int = 1, m_per_side: int = D.M
     pos = 1
     for name in names:
         row = sample.loc[name]
-        ep = likelihood_epochs(name, row.t0, row.redshift)
+        ep = likelihood_epochs(name, row.t0, row.redshift, with_i=with_i)
         n = len(ep["dt"])
         dt.append(ep["dt"]); f.append(ep["f"]); sig_f.append(ep["sig_f"]); band.append(ep["band"])
         z.append(ep["z"]); m_bright.append(ep["m_bright"]); groups.append(ep["group"])
@@ -93,8 +93,9 @@ def build(names, k_psi: int, k_q: int, grainsize: int = 1, m_per_side: int = D.M
     # which is the density of every run before 2026-12-05; other programs
     # ignore the keys.
     if chip:
-        from dgsn.stan.chip_groups import chip_data
-        data.update(chip_data(groups, band))
+        from dgsn.stan.chip_groups import OFF_SD_GRI, ZP_SD_GRI, chip_data
+        data.update(chip_data(groups, band) if not with_i
+                    else chip_data(groups, band, ZP_SD_GRI, OFF_SD_GRI))
     return data
 
 
