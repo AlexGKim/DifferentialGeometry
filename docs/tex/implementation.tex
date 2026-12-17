@@ -43,7 +43,7 @@ launch commands determine the settings reported below.
 \begin{center}
 \begin{tabular}{lll}
 \toprule
-Fit & Stan reference & Object-specific shape beyond stretch \\
+Fit & Stan cross-check & Object-specific shape beyond stretch \\
 \midrule
 Plain \(g/r\) & \src{rot_mean3.stan}, two bands & None \\
 Extended \(g/r\) & \src{rot_xgq1n.stan} & Traversal and turning departures \\
@@ -121,6 +121,26 @@ quadratic's peak if there are observations on both sides of the
 starting date, the quadratic opens downward, and the peak is within
 the fitted time span. Otherwise it uses the starting date
 (\src{scripts/tref_rule.py}, rule v1).
+
+The script implements four rules. The pilot used v1; later runs use v4, the
+default.
+\begin{description}
+\item[v1.] As above. A candidate needs another \(g\) detection above
+  signal-to-noise five within seven rest-frame days.
+\item[v2.] The neighbor may be a \(g\) or \(r\) detection, but on a different
+  night (more than 0.5 days apart), so a same-night \(r\) point cannot confirm
+  a \(g\) spike. A brightness guard accepts a candidate only if its \(g\) flux,
+  or the quadratic's flux at its peak, is at least 0.6 of the brightest
+  candidate's; otherwise the next-brightest candidate is tried.
+\item[v3.] The v2 procedure is applied to each band separately, giving a
+  \(g\) peak and an \(r\) peak. A peak is covered if a \(g\) or \(r\)
+  detection lies within seven rest-frame days on each side. The rule takes the
+  \(g\) peak if covered, otherwise the \(r\) peak shifted earlier by the median
+  \(r-g\) peak offset, \(0.971\) rest-frame days, if covered, otherwise the band
+  whose peak epoch has the higher signal-to-noise.
+\item[v4.] As v3, but coverage of each band's peak is counted only from
+  detections in that band.
+\end{description}
 
 \section{Model}
 
@@ -837,14 +857,14 @@ in \src{stan/dgsn_functions.stan}.
 
 \section{Sampling and reproducibility}
 
-The Stan programs define the reference density. The sampling driver
-\src{jax/warm_nuts.py} calls double-precision JAX and BlackJAX NUTS
-through \src{jax/dgsn_jax_mean3.py} or \src{jax/dgsn_jax1n.py}.
-The reference checks \src{jax/check_mean3.py} and \src{jax/check_xgq1n.py}
+The JAX programs \src{jax/dgsn_jax_mean3.py} and \src{jax/dgsn_jax1n.py}
+define the density. The sampling driver \src{jax/warm_nuts.py} runs
+double-precision BlackJAX NUTS on them. The Stan programs are kept as an
+independent cross-check: \src{jax/check_mean3.py} and \src{jax/check_xgq1n.py}
 compare the Jacobian-adjusted log density and its unconstrained gradient
-against Stan. Their relative tolerances are \(10^{-12}\) for density and
-\(10^{-7}\) for gradient. The project records \(10^{-9}\) absolute log
-density agreement at the sixty-object scale in \src{CLAUDE.md}.
+between the two. Their relative tolerances are \(10^{-12}\) for density and
+\(10^{-7}\) for gradient, and \src{CLAUDE.md} records \(10^{-9}\) absolute
+log density agreement at the sixty-object scale.
 
 \paragraph{Sampler reparameterization.}
 We choose sampling coordinates to improve conditioning and aid convergence.

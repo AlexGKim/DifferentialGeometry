@@ -72,8 +72,8 @@ peak-magnitude prior kept `mpk_sd` 1):
 
 ## Decisions (Alex)
 
-- Sampling in JAX/BlackJAX; the Stan programs remain the reference density, and any port
-  must match Stan's `log_prob` (see `CLAUDE.md` for tolerances).
+- Sampling in JAX/BlackJAX, and the JAX programs define the density (2026-12-17). The Stan
+  programs are kept as a cross-check; the two must agree on `log_prob` (see `CLAUDE.md`).
 - Milky Way dust is subtracted after the fit: F99 x 0.86 on the ZTF bands, no Bessell-Landolt
   factor; R_g 3.16, colour coefficient 1.03.
 - Per-chip zero-point dispersion goes into all analyses.

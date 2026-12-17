@@ -165,11 +165,11 @@ figures where the sampling comparison could not see it at all.
 
 Sample with whatever runs efficiently. The JAX port under `jax/` (BlackJAX
 NUTS) is currently about 5x faster per gradient than CmdStan on one core.
-The Stan programs under `stan/` remain the reference definition of the model:
-the forward map and likelihood are one `functions` block `#include`d by each
-program (`model-definition.tex` §5), and any other implementation must match the
-Stan program's `log_prob` to 1e-12 relative (1e-9 absolute at sixty
-objects) at stored draws before its results are used.
+The JAX programs define the model (Alex, 2026-12-17). The Stan programs under
+`stan/` are kept as an independent cross-check: their forward map and likelihood
+are one `functions` block `#include`d by each program (`model-definition.tex`
+§5), and a JAX change is accepted only once the two agree on `log_prob` to 1e-12
+relative (1e-9 absolute at sixty objects) at stored draws.
 Python (`src/dgsn/`) builds data, drives the samplers and reads output.
 `sncosmo` synthesises the SALT2 and Hsiao templates that place the start of
 the fit and measure the floors. No neural networks: the global functions are
