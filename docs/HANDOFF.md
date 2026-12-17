@@ -1,7 +1,7 @@
 # Handoff: CMAGIC differential-geometry fit
 
 Shared status file for the assistants working on this repository (Claude, ChatGPT/Codex)
-and for Alex, who decides. Last updated 2026-12-16 by Claude.
+and for Alex, who decides. Last updated 2026-12-17 by Claude.
 
 ## How to collaborate
 
@@ -72,13 +72,14 @@ peak-magnitude prior kept `mpk_sd` 1):
 
 ## Decisions (Alex)
 
-- Sampling in JAX/BlackJAX; the Stan programs remain the reference density, and any port
-  must match Stan's `log_prob` (see `CLAUDE.md` for tolerances).
+- Sampling in JAX/BlackJAX, and the JAX programs define the density (2026-12-17). The Stan
+  programs are kept as a cross-check; the two must agree on `log_prob` (see `CLAUDE.md`).
 - Milky Way dust is subtracted after the fit: F99 x 0.86 on the ZTF bands, no Bessell-Landolt
   factor; R_g 3.16, colour coefficient 1.03.
 - Per-chip zero-point dispersion goes into all analyses.
 - Normal prior on `x_psi`.
-- Same-night repeat epochs are combined as a weighted mean.
+- Individual exposures are kept; same-night weighted averaging is retired (2026-12-17; it was the
+  plan from 2026-12-05, but all three pilot fits converged without it).
 - Sample cuts: at least one g or r epoch within 10 d before `t_ref` (within the band used),
   and the peak must be covered by data.
 - Main g/r analysis uses the training/validation split. The i-band comparison uses 5-fold
@@ -119,6 +120,15 @@ On branch `claude/project-thread-jrvhzc` (head `5627c8c` at time of writing):
    of the 105 validation objects.
 3. Launch the i-band 5-fold CV.
 4. Redo the CMAGIC sigma_int at fixed colour.
+
+## Review of implementation.tex (2026-12-17)
+
+Wording fixes on branch `claude/project-thread-3e0bhw`, approved by Alex point by point: the extended g/r
+turning gauge interval [-6, 5] mag runs past the turning interval (+-4.5), so about three quarters of
+G* comes from extrapolated basis values (documented, not changed); the gauge term is a carry-over
+Jacobian from hier_rot and acts as a prior on mode direction (about 5.3 nats turning, 0.8 traversal);
+s = 0 is a near-stationary point of g, not the g maximum. Changing the gauge span or dropping the gauge
+term would be model changes, to consider together at the next extended-model revision.
 
 ## Open questions
 

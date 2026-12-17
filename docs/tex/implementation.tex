@@ -26,24 +26,35 @@
 \providecommand{\dd}{\mathrm{d}}
 
 \title{Implementation of the Differential-Geometry Light-Curve Fits}
-\date{16 December 2026}
+\date{17 December 2026}
 \author{}
 
 \begin{document}
 \maketitle
 
-The \emph{pilot sample} is the fixed set of 73 ZTF DR2 Type Ia
-supernovae used to test convergence of all three model variants.
-This note describes the likelihood and posterior used by the pilot runs
-\src{rc73/gr2}, \src{rc73/xgq}, and \src{rc73/gri-r}. The fitting code is from
-\src{5627c8c} on the Mac and is identical at \src{1cc7d13} on the fitting branch.
-The last run uses a locally generated re-whitened input. The input JSONs and
-launch commands determine the settings reported below.
+\section{Overview}
+
+This note describes the light-curve model as implemented in the three pilot
+fits to 73 ZTF DR2 Type Ia supernovae. Each supernova follows a curve in
+magnitude space, \((g,r)\) or \((g,r,i)\), given by its unit tangent as a
+function of arclength. The curve is shared by all supernovae, except that in
+extended \(g/r\) each supernova adds its own multiple of one turning mode. A
+traversal maps rest-frame phase to arclength, with a per-supernova stretch and,
+in extended \(g/r\), a per-supernova traversal departure. A per-supernova time
+offset, anchor magnitude and colors place the curve. The predicted magnitude is
+converted to flux and compared with the observed flux through a Gaussian
+likelihood with a one percent outlier component, per-chip calibration terms and
+a per-band model-error floor. Milky Way extinction, the fixed-color
+standardization and the intrinsic dispersion are applied downstream
+(Section~\ref{sec:downstream}). The JAX programs define the density, and
+the Stan programs listed below are kept as a cross-check
+(Appendix~\ref{app:sampling}). Run directories, inputs and commits are in
+Appendix~\ref{app:provenance}.
 
 \begin{center}
 \begin{tabular}{lll}
 \toprule
-Fit & Stan reference & Object-specific shape beyond stretch \\
+Fit & Stan cross-check & Object-specific shape beyond stretch \\
 \midrule
 Plain \(g/r\) & \src{rot_mean3.stan}, two bands & None \\
 Extended \(g/r\) & \src{rot_xgq1n.stan} & Traversal and turning departures \\
@@ -52,13 +63,8 @@ Extended \(g/r\) & \src{rot_xgq1n.stan} & Traversal and turning departures \\
 \end{tabular}
 \end{center}
 
-The launchers \src{run_recipe2.py} and \src{run_gri_r.py} in the Mac's
-\src{runs/conv-out} select the following inputs under
-\src{jax/seeds/conv}. These are \src{n73gr/data-gr-w2.json},
-\src{n73x/data-xgq1n-rc.json}, and \src{n73ba/data-gri-bwr-rc.json},
-respectively.
-
-\section{Data sample selection}
+\section{Data}
+\label{sec:data}
 
 \paragraph{Object selection.}
 The pilot required the ZTF DR2 \src{snia-cosmo} classification,
@@ -72,36 +78,6 @@ The final cut required a good \(g\) or \(r\) epoch with signal-to-noise
 above three between \(+15\) and \(+30\) rest-frame days after
 catalogue \(t_0\). The 73 retained object IDs are the same, in the same
 order, in the \src{names.json} file alongside each run input.
-
-\paragraph{Band coverage.}
-All three runs use the same 2,112 \(g\) and 3,112 \(r\) exposures.
-The three-band run also uses 202 \(i\) exposures from 24 of the same
-73 objects, for a total of 5,426 exposures. The other 49 objects
-contribute their \(g\) and \(r\) exposures to the three-band fit.
-
-\paragraph{Likelihood epochs.}
-
-The likelihood uses the published baseline-corrected ZTF DR2 fluxes and
-uncertainties at zero point 30. The epoch builder requires
-\(\mathrm{flag}\mathbin{\&}31=0\), excludes exposures used to estimate the
-baseline, and retains the requested bands in
-\[
- -15 \leq \frac{t-t_{{\rm ref},n}}{1+z_n} \leq 40
- \qquad\text{(rest-frame days)}.
-\]
-It retains negative and low signal-to-noise fluxes and passes each selected
-exposure as an individual row. The relevant path is
-\src{src/dgsn/data/epochs.py} through \src{src/dgsn/stan/hier_data.py}.
-
-\paragraph{Decision record, 16 December 2026.}
-Retire same-night weighted averaging as a requirement for convergence
-and retain individual exposures. All three pilot model families reached a
-maximum global split \(\widehat R\) below 1.02 with individual exposures.
-The maxima were 1.003 for plain \(g/r\) (\src{rc73/gr2}), 1.010 for
-extended \(g/r\) (\src{n73x/r1}, 3-day offset prior), and 1.014 for
-rescaled \(g/r/i\) (\src{rc73/gri-r}). The relaxed extended \(g/r\)
-fit (\src{rc73/xgq}, 10-day offset prior) finished at 1.02034.
-The 3-day and 10-day extended fits used the same input exposures.
 
 \paragraph{Reference times \(t_{\text{ref}}\).}
 For each supernova, we estimate \(t_{\text{ref}}\) from the observed
@@ -121,6 +97,46 @@ quadratic's peak if there are observations on both sides of the
 starting date, the quadratic opens downward, and the peak is within
 the fitted time span. Otherwise it uses the starting date
 (\src{scripts/tref_rule.py}, rule v1).
+
+The script implements four rules. The pilot used v1; later runs use v4, the
+default.
+\begin{description}
+\item[v1.] As above. A candidate needs another \(g\) detection above
+  signal-to-noise five within seven rest-frame days.
+\item[v2.] The neighbor may be a \(g\) or \(r\) detection, but on a different
+  night (more than 0.5 days apart), so a same-night \(r\) point cannot confirm
+  a \(g\) spike. A brightness guard accepts a candidate only if its \(g\) flux,
+  or the quadratic's flux at its peak, is at least 0.6 of the brightest
+  candidate's; otherwise the next-brightest candidate is tried.
+\item[v3.] The v2 procedure is applied to each band separately, giving a
+  \(g\) peak and an \(r\) peak. A peak is covered if a \(g\) or \(r\)
+  detection lies within seven rest-frame days on each side. The rule takes the
+  \(g\) peak if covered, otherwise the \(r\) peak shifted earlier by the median
+  \(r-g\) peak offset, \(0.971\) rest-frame days, if covered, otherwise the band
+  whose peak epoch has the higher signal-to-noise.
+\item[v4.] As v3, but coverage of each band's peak is counted only from
+  detections in that band.
+\end{description}
+
+\paragraph{Likelihood epochs.}
+
+The likelihood uses the published baseline-corrected ZTF DR2 fluxes and
+uncertainties at zero point 30. The epoch builder requires
+\(\mathrm{flag}\mathbin{\&}31=0\), excludes exposures used to estimate the
+baseline, and retains the requested bands in
+\[
+ -15 \leq \frac{t-t_{{\rm ref},n}}{1+z_n} \leq 40
+ \qquad\text{(rest-frame days)}.
+\]
+It retains negative and low signal-to-noise fluxes and passes each selected
+exposure as an individual row; same-night exposures are not averaged. The relevant path is
+\src{src/dgsn/data/epochs.py} through \src{src/dgsn/stan/hier_data.py}.
+
+\paragraph{Band coverage.}
+All three runs use the same 2,112 \(g\) and 3,112 \(r\) exposures.
+The three-band run also uses 202 \(i\) exposures from 24 of the same
+73 objects, for a total of 5,426 exposures. The other 49 objects
+contribute their \(g\) and \(r\) exposures to the three-band fit.
 
 \section{Model}
 
@@ -184,8 +200,9 @@ Figure~\ref{fig:dag-traversal} takes \(v_j\) as input.}
 \end{figure}
 
 \paragraph{Shift along the time axis.}
-The reference date \(t_{{\rm ref},n}\) is the photometric estimate of
-nominal \(g\)-band maximum. The fitted offset \(\Delta_n\) lets each
+The reference date \(t_{{\rm ref},n}\) is a data-only estimate of the time
+of \(g\)-band maximum. It centers the epoch window and is the zero of the
+time offset. The fitted offset \(\Delta_n\) lets each
 supernova slide along the time axis relative to that date. A positive
 \(\Delta_n\) moves the model's phase-zero date later to
 \(t_{{\rm ref},n}+\Delta_n\). All epochs of the same supernova shift
@@ -323,6 +340,19 @@ its value at \(u=0\), and the resulting basis is orthonormalized in
 \(\dd u\). The curve and tangent functions are inputs to the model-flux
 calculation in Section~\ref{sec:model-flux}.
 
+The arclength scale and the turning interval differ between the fits:
+\begin{center}
+\begin{tabular}{lcc}
+\toprule
+Fit & Arclength scale \(\delta\) (mag) & Turning interval (mag) \\
+\midrule
+Plain \(g/r\) & \(0.05\) & \([-4.5,4.5]\) \\
+Extended \(g/r\) & \(0.005\) & \([-4.5,4.5]\) \\
+\(g/r/i\) & \(0.05\) & \([-6.5,6.5]\) \\
+\bottomrule
+\end{tabular}
+\end{center}
+
 \paragraph{Plain \(g/r\).}
 All supernovae share one planar curve. Its global geometry is specified
 by the scalar anchor angle offset \(d_0\) and the column vector of
@@ -348,8 +378,10 @@ where the prime denotes differentiation in \(u\). The soft prior on
 the \(g\) component is small. The arclength origin is arbitrary on the
 optimal curve. Approximating that curve with a finite polynomial
 expansion introduces small variations in the posterior as the anchor
-moves, so the prior encourages \(s=0\) near \(g\)-band maximum, where
-\(T_g=\dd g/\dd s=0\).
+moves. The prior holds the tangent at \(s=0\) near \(-\hat{\boldsymbol r}\),
+so \(g\) is close to stationary there (\(T_g=\dd g/\dd s\approx0\)). This
+fixes the time of \(s=0\). The fitted \(g\) maximum is read from the track
+and need not coincide with it.
 
 \paragraph{Extended \(g/r\).}
 The extended model starts from a global planar curve. Each supernova
@@ -530,6 +562,17 @@ with the supernova's traversal amplitude included,
 The shared rate profile is recovered at \(x_{p,n}=0\).
 
 
+\paragraph{Arclength clamp and continuation.}
+Both traversal models use the same soft clamp as phase to map \(s_j\)
+into \(\widehat s_j\) within \([s_{\min},s_{\max}]\). The resulting
+coordinate \(u_j=\operatorname{asinh}(\widehat s_j/\delta)\) stays
+within the interval on which the turning basis is normalized. The transition scale is
+\(0.009\) mag in the two-band fits and \(0.013\) mag in the three-band
+fit, using \(\epsilon_s=10^{-3}\).
+The signed continuation distance is \(r_{s,j}=s_j-\widehat s_j\).
+The traversal supplies \(u_j\) and \(r_{s,j}\) to the model-flux
+calculation in Section~\ref{sec:model-flux}.
+
 \subsection{Model flux}
 \label{sec:model-flux}
 
@@ -614,12 +657,14 @@ entry \(m_j\) gives the model flux \(F_j=10^{-0.4(m_j-30)}\) at the archive zero
 \subsection{Observed flux}
 \label{sec:observed-flux}
 
-The observation model describes how the predicted flux is measured,
-accounting for instrumental calibration and flux uncertainty.  There is evidence
-that the reported uncertainties are underestimated.  One such indicator
-is that the same supernova
-observed on different chips on the same night can have large offsets. Extra
-instrumental sources of error are thus modeled.
+The observation model describes how the predicted flux is measured.
+Beyond the archive errors \(\sigma_{f,j}\), the likelihood includes two
+sources of scatter. The first is instrumental. Same-band exposures of one
+supernova taken within 72 minutes on different fields or readout channels
+disagree by more than their errors. A fractional scale and an additive offset
+per chip group describe this. The second is a per-band model-error floor
+\(\sigma_b\), a fractional term for the mismatch between the shared model
+curve and an individual supernova's light curve.
 
 % DAG 5. Calibration and variance specify the likelihood for observed f_j.
 \begin{figure}[H]
@@ -634,7 +679,7 @@ instrumental sources of error are thus modeled.
   \node[dag parameters,text width=5.55cm] (scatter) at (10.88,6.70) {
     \textbf{Band model-error floor}\enspace \(\circ\,\sigma_b\)};
   \node[dag input,text width=5.55cm] (noise) at (10.88,4.85) {
-    \textbf{Fixed variance inputs}\\ \(f_j^{\rm plug},\ \sigma_{f,j}\)};
+    \textbf{Recorded flux and error}\\ \(f_j,\ \sigma_{f,j}\)};
 
   \node[dag point] (cal) at (3.85,2.85) {};
   \node[dag label,below right=4pt and 5pt of cal] {\textbf{Chip-corrected model flux \(\widehat F_j\)}};
@@ -652,9 +697,8 @@ instrumental sources of error are thus modeled.
 \caption{From model flux to the observed epoch flux. The epoch's band
 and chip group select the calibration and scale. The model evaluates the
 Gaussian mixture with chip-corrected mean \(\widehat F_j\) and component variances
-\(V_j\) and \(100V_j\) at the observed \(f_j\). The recorded flux also
-supplies the fixed value \(f_j^{\rm plug}\) used in the variance
-calculation. The parameters for the light curve enter this diagram
+\(V_j\) and \(100V_j\) at the observed \(f_j\). The recorded flux \(f_j\) also
+scales the fractional floor in \(V_j\). The parameters for the light curve enter this diagram
 through \(F_j\).}
 \label{fig:dag-observed}
 \end{figure}
@@ -687,8 +731,8 @@ and fitted scatter \(\sigma_{b(j)}\), the nominal variance is
  V_j=\sigma_{f,j}^{\,2}
      +\bigl(0.4\ln(10)\,\sigma_{b(j)} f_j\bigr)^2 .
 \]
-This branch gives the scatter parameter leverage on the epoch weights
-and normalization. The floor describes epoch-level discrepancies.
+Without the floor, the fit would be driven by the best-measured epochs,
+whose fractional errors are far below the model's accuracy.
 
 Each epoch contributes a two-component Gaussian mixture with a
 common chip-corrected mean. The broad component has one percent weight and
@@ -702,14 +746,59 @@ and fixed variance inputs, the fitted likelihood factorizes over epochs:
  &= \prod_n \prod_{j\in\mathcal E_n} \mathcal L_j ,
 \end{align}
 where \(\mathcal E_n\) is the epoch set for object \(n\).
-The Gaussian's common normalization is dropped in the Stan and JAX
-log targets. The criterion evaluated by \src{neg2_loglike_mix} holds each
-plug-in \(V_j\) input fixed while scoring its recorded flux.
+The fractional floor multiplies the recorded flux \(f_j\) rather than the
+model flux, so \(V_j\) depends on the parameters only through \(\sigma_b\).
+Because \(\sigma_b\) is fitted, \(\log V_j\) is retained in the Stan and JAX
+targets; only the constant \(\log 2\pi\) is dropped.
 
-\subsection{Priors}
+\section{Priors and gauge}
 \label{sec:priors}
 
 The priors specify the scales and allowed ranges of the model parameters.
+Table~\ref{tab:params} lists every parameter, its prior and its support in
+each fit. Sum-to-zero vectors are marked \(\Sigma=0\); their terms are
+evaluated on the sum-to-zero subspace.
+
+\begin{table}[H]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{2.5pt}
+\begin{tabular}{llccc}
+\toprule
+Parameter & Role & Plain \(g/r\) & Extended \(g/r\) & \(g/r/i\) \\
+\midrule
+\multicolumn{5}{l}{\emph{Global}}\\
+\(b_0\) & constant log rate & \multicolumn{3}{c}{flat, \(b_0/\sqrt{v_{\rm hi}-v_{\rm lo}}\in[-20,10]\)} \\
+\(\boldsymbol b\) (\(K_q-1\)) & traversal coefficients & \multicolumn{3}{c}{flat} \\
+\(d_0\) & anchor angle & \(\mathcal N(0,0.05^2)\) & flat & \(\mathcal N(0,0.05^2)\) \\
+\(\boldsymbol d\) (\(K_\psi-1\)) & turning coefficients & flat & flat & flat \\
+\(e_0,\boldsymbol e\) (\(K_e\)) & second Bishop series & -- & -- & flat \\
+\(\boldsymbol z_a\) (\(K_a-1\)) & raw traversal mode & -- & \(\mathcal N(0,I)\) & -- \\
+\(\boldsymbol z_c\) (\(K_c\)) & raw turning mode & -- & \(\mathcal N(0,I)\) & -- \\
+\(s_\psi\) & amplitude scale & -- & half-\(\mathcal N(0,10^2)\) & -- \\
+\(\bar C_{gr}\) & mean \(g-r\) at anchor & \multicolumn{3}{c}{flat on \([-5,5]\)} \\
+\(\bar C_{ri}\) & mean \(r-i\) at anchor & -- & -- & flat on \([-5,5]\) \\
+\(\mu_\Delta\) & mean time offset (d) & \(\mathcal N(0,10^2)\) & flat on \([-3,3]\) & \(\mathcal N(0,10^2)\) \\
+\(\sigma_b\) & model-error floor per band & \multicolumn{3}{c}{half-\(\mathcal N(0,0.1^2)\)} \\
+\midrule
+\multicolumn{5}{l}{\emph{Per supernova}}\\
+\(M_n\) & anchor magnitude & \(\mathcal N(m_{\rm bright},1)\), \([5,30]\) & flat on \([5,30]\) & \(\mathcal N(m_{\rm bright},1)\), \([5,30]\) \\
+\(c_{{\rm dev},n}\) & \(g-r\) deviation & \multicolumn{3}{c}{flat, \(\Sigma=0\)} \\
+\(ci_{{\rm dev},n}\) & \(r-i\) deviation & -- & -- & \(\mathcal N(0,1)\), \(\Sigma=0\) over 24 \\
+\(x_{s,n}\) & log stretch & flat, \(\Sigma=0\) & flat on \([-20,20]\), \(\Sigma=0\) & flat, \(\Sigma=0\) \\
+\(d_{{\rm dev},n}\) & time-offset deviation (d) & \multicolumn{3}{c}{\(\mathcal N(0,10^2)\), \(\Sigma=0\)} \\
+\(x_{p,n}\) & traversal amplitude & -- & flat on \([-20,20]\), \(\Sigma=0\) & -- \\
+\(x_{\psi,n}\) & turning amplitude & -- & \(\mathcal N(0,s_\psi^2)\), \(|x|\le50\), \(\Sigma=0\) & -- \\
+\midrule
+\multicolumn{5}{l}{\emph{Per chip group}}\\
+\(z_{{\rm zp},h},z_{{\rm off},h}\) & calibration & \multicolumn{3}{c}{\(\mathcal N(0,1)\)} \\
+\bottomrule
+\end{tabular}
+\caption{Parameters and priors of the pilot fits. The mean-curve fits also cap
+\(|\Delta_n|\) at \(10^6\) days, which never binds.}
+\label{tab:params}
+\end{table}
+
 
 \paragraph{Common terms.}
 The band scatter \(\sigma_b\) has a half-normal prior of scale \(0.1\) mag,
@@ -745,10 +834,14 @@ The raw traversal and turning mode vectors have standard normal priors,
 and \(d_0\) carries a flat term. The turning amplitudes have
 zero-centered normal terms of scale \(s_\psi\) and a hard bound of
 \(\pm 50\). The positive scale \(s_\psi\) has a half-normal prior
-of width 10. The amplitude term includes \(-N_{\rm SN}\log s_\psi\)
-as implemented in \src{jax/dgsn_jax1n.py}.
+of width 10. The normal terms are evaluated on all \(N_{\rm SN}\)
+components of the sum-to-zero vector, so they carry
+\(-N_{\rm SN}\log s_\psi\) (\src{jax/dgsn_jax1n.py}). A density on the
+\((N_{\rm SN}-1)\)-dimensional subspace would carry
+\(-(N_{\rm SN}-1)\log s_\psi\). The difference is a factor \(1/s_\psi\) in
+the prior, which moves \(s_\psi\) by about \(1/(2N_{\rm SN})\).
 
-\section{Other contributions to the posterior}
+\subsection{Gauge term and posterior}
 \label{sec:remaining}
 
 In model parameters, the log posterior is the sum of the log likelihood,
@@ -765,10 +858,114 @@ extended \(g/r\):
 The turning mode \(\boldsymbol{c}_e=(c_0,\boldsymbol{c}^{\mathsf T})^{\mathsf T}\) satisfies
 \(\boldsymbol{c}_e^{\mathsf T}G^{*}\boldsymbol{c}_e=1\). Here \(G^{*}\) is the Gram matrix of
 \((1,\boldsymbol{P}(u))\) in \(\dd s\) over the pilot gauge interval \([-6,+5]\) mag.
-The gauge term accounts for the volume element when each mean coefficient vector is
-decomposed into a component along its normalized departure mode and a
-component in the transverse hyperplane. Both mean-curve models have
+This interval extends beyond the turning interval \([-4.5,4.5]\) mag on which
+the basis is defined and normalized. Outside the turning interval the
+likelihood sees only the straight continuation of
+Section~\ref{sec:model-flux}, so there \(G^{*}\) integrates extrapolated
+basis values that never enter the light curve. With the pilot settings
+(\(\delta=0.005\) mag, \(K_\psi=12\)), that region contributes about three
+quarters of the trace of \(G^{*}\), and up to a factor of 21 for the
+highest-degree mode. The likelihood depends only on the products
+\(x_{\psi,n}\boldsymbol{c}_e\), which are unchanged when the mode is
+rescaled and the amplitudes are inversely rescaled. The interval therefore
+sets the units of \(x_{\psi,n}\) and \(s_\psi\), and it enters the
+posterior only through \(\log\lVert G^{*}\boldsymbol{c}_e\rVert\)
+and the half-normal prior on \(s_\psi\). The
+interval predates the change of the turning interval to \(\pm4.5\) mag.
+Matching the two would change the model.
+The program samples the mean vectors \(\boldsymbol b\) and
+\((d_0,\boldsymbol d)\) directly, flat on all of their components. Relative
+to an earlier parameterization (\src{hier_rot.stan}) in which each mean vector
+was flat only on the hyperplane orthogonal to its departure mode, the gauge
+term is the Jacobian. It is retained so the two programs share one density.
+The matrices are fixed, but under \(\boldsymbol a^{\mathsf T}G_v^{*}\boldsymbol a=1\)
+the norm \(\lVert G_v^{*}\boldsymbol a\rVert\) ranges between the square
+roots of the smallest and largest eigenvalues of \(G_v^{*}\), and likewise for
+the turning mode. In the sampled coordinates the term is therefore a prior on
+the direction of each mode. With the pilot settings its range is about
+\(5.3\) nats for the turning mode and about \(0.8\) nats for the traversal
+mode, the latter evaluated without the centering row. Both mean-curve models have
 \(\ell_{\rm gauge}=0\).
+
+\section{Variations to consider}
+\label{sec:variations}
+
+The items below are settings of the pilot that could be relaxed or changed.
+Each one changes the model, so each needs a comparison fit before it is adopted.
+Where a comparison exists, it is cited.
+
+\paragraph{Priors already relaxed.}
+On the pilot sample the time-deviation width \(d_{\rm sd}\) was raised from 3 to
+10 days and the normal terms on the stretch and \(g-r\) deviations were removed
+(\src{dev_sd} \(=0\)). Plain \(g/r\) converged with these changes. For
+\(g/r/i\), the posterior agreed with the earlier run to 0.06 standard
+deviations rms (\src{docs/HANDOFF.md}).
+
+\paragraph{Priors that could be relaxed next.}
+\begin{description}
+\item[Anchor magnitude.] \(M_n\sim\mathcal N(m_{\rm bright},1\,{\rm mag})\)
+  closes a plateau on which an object's model flux goes to zero and every epoch
+  is assigned to the outlier component. Without it, one 73-object chain stalled
+  at \(M_n=27.4\). Variation: widen or remove it.
+\item[\(r-i\) deviations.] The unit-width normal term was kept when the other
+  deviation terms were removed. Variation: remove it.
+\item[Anchor angle.] \(d_0\sim\mathcal N(0,0.05^2)\) holds the time of \(s=0\).
+  Variation: widths 0.02 and 0.1 rad. Neither has been run.
+\item[Mean time offset.] The mean-curve fits use \(\mathcal N(0,10)\) days, and
+  extended \(g/r\) uses \(\mathcal U(-3,3)\) days. Variation: use one prior for
+  all three fits.
+\item[Amplitude scale.] \(s_\psi\) has a half-normal prior of width 10, and its
+  normal terms count \(N_{\rm SN}\) rather than \(N_{\rm SN}-1\) components.
+\item[Hard boxes.] \(|x_{\psi,n}|\le50\), \(|x_{s,n}|,|x_{p,n}|\le20\), and
+  \(|\Delta_n|\le10^6\) days. Variation: check whether any box is reached in
+  the retained draws, and remove those that are not.
+\end{description}
+
+\paragraph{Gauge and normalization (extended \(g/r\)).}
+\begin{description}
+\item[Turning gauge interval.] Use the turning interval \(\pm4.5\) mag in place
+  of \([-6,5]\) mag (Section~\ref{sec:remaining}).
+\item[Gauge term.] Keep or drop \(\ell_{\rm gauge}\). It is a prior on mode
+  direction with a range of about 5.3 nats for the turning mode and 0.8 nats
+  for the traversal mode. These two items act on the same prior and are best
+  tested together.
+\end{description}
+
+\paragraph{Structure.}
+\begin{description}
+\item[Turning interval.] On the 60 \(i\)-rich objects with plain \(g/r\) and an
+  earlier setup, \(\pm4\) mag gave a log posterior 70 nats higher than
+  \(\pm4.5\) mag. The common \(g-r\) mean moved by 0.009 mag, \(\mu_\Delta\) by
+  0.2 days (about one standard deviation), and per-object parameters by at most
+  0.26 standard deviations rms (\src{conv/n60r40-gr} in the project files). The
+  upper end of the interval has not been varied.
+\item[Continuation.] Every retained draw continues at least one epoch along
+  the end tangent (Appendix~\ref{app:diagnostics}). The effect on the
+  posterior is unmeasured. Variation: a wider turning interval, or a
+  continuation with constant curvature.
+\item[Arclength scale.] \(\delta=0.005\) mag in extended \(g/r\) and \(0.05\)
+  mag in the mean-curve fits. Variation: one value for all three fits.
+\item[Orders.] \(K_q=8\), \(K_\psi=12\) or 16, \(K_a=8\), \(K_c=12\), \(K_e=16\).
+\item[Likelihood.] The outlier weight (1 percent) and width (10 times) are fixed,
+  and so are the chip widths. Variation: fit the outlier weight, or propagate the
+  uncertainty of the chip widths.
+\item[Reference time.] The pilot used rule v1, and later runs use v4. The
+  pilot has not been rerun with v4.
+\end{description}
+
+\section{Outside the likelihood}
+\label{sec:downstream}
+
+The fitted tracks supply both \(g(s)\) and \(g(s)-r(s)\). The CMAGIC
+observable calls for evaluating \(g\) at a crossing of a fiducial
+\(g-r\) on the selected post-maximum branch. This is a downstream
+operation. It requires a crossing rule and treatment of draws with
+missing or multiple crossings before estimating intrinsic scatter.
+The pilot likelihood uses the observed fluxes with Milky Way extinction
+left in place. Extinction correction belongs to downstream scoring,
+alongside the population intrinsic dispersion in standardized magnitude.
+That dispersion is separate from the \(\sigma_b\) terms in the epoch
+likelihood.
 
 \appendix
 \section{Numerical integration}
@@ -803,15 +1000,16 @@ point. See \src{jax/bishop.py} and \src{bishop_table}/\src{bishop_at}
 in \src{stan/dgsn_functions.stan}.
 
 \section{Sampling and reproducibility}
+\label{app:sampling}
 
-The Stan programs define the reference density. The sampling driver
-\src{jax/warm_nuts.py} calls double-precision JAX and BlackJAX NUTS
-through \src{jax/dgsn_jax_mean3.py} or \src{jax/dgsn_jax1n.py}.
-The reference checks \src{jax/check_mean3.py} and \src{jax/check_xgq1n.py}
+The JAX programs \src{jax/dgsn_jax_mean3.py} and \src{jax/dgsn_jax1n.py}
+define the density. The sampling driver \src{jax/warm_nuts.py} runs
+double-precision BlackJAX NUTS on them. The Stan programs are kept as an
+independent cross-check: \src{jax/check_mean3.py} and \src{jax/check_xgq1n.py}
 compare the Jacobian-adjusted log density and its unconstrained gradient
-against Stan. Their relative tolerances are \(10^{-12}\) for density and
-\(10^{-7}\) for gradient. The project records \(10^{-9}\) absolute log
-density agreement at the sixty-object scale in \src{CLAUDE.md}.
+between the two. Their relative tolerances are \(10^{-12}\) for density and
+\(10^{-7}\) for gradient, and \src{CLAUDE.md} records \(10^{-9}\) absolute
+log density agreement at the sixty-object scale.
 
 \paragraph{Sampler reparameterization.}
 We choose sampling coordinates to improve conditioning and aid convergence.
@@ -857,19 +1055,18 @@ rank-normalized split \(\widehat R\) is reported over all four chains
 alongside per-object diagnostics and divergences
 (\src{scripts/conv_rhat.py}).
 
-\section{Fixed-color standardization}
+\section{Pilot diagnostics}
+\label{app:diagnostics}
 
-The fitted tracks supply both \(g(s)\) and \(g(s)-r(s)\). The CMAGIC
-observable calls for evaluating \(g\) at a crossing of a fiducial
-\(g-r\) on the selected post-maximum branch. This is a downstream
-operation. It requires a crossing rule and treatment of draws with
-missing or multiple crossings before estimating intrinsic scatter.
-The pilot likelihood uses the observed fluxes with Milky Way extinction
-left in place. Extinction correction belongs to downstream scoring,
-alongside the population intrinsic dispersion in standardized magnitude.
-That dispersion is separate from the \(\sigma_b\) terms in the epoch
-likelihood.
-
+\paragraph{Convergence.}
+With individual exposures, all three pilot model families reached a
+maximum global split \(\widehat R\) below 1.02.
+The maxima were 1.003 for plain \(g/r\) (\src{rc73/gr2}), 1.010 for
+extended \(g/r\) (\src{n73x/r1}, 3-day offset prior), and 1.014 for
+rescaled \(g/r/i\) (\src{rc73/gri-r}). The relaxed extended \(g/r\)
+fit (\src{rc73/xgq}, 10-day offset prior) finished at 1.02034.
+The 3-day and 10-day extended fits used the same input exposures.
+Same-night weighted averaging was retired on this evidence (17 December 2026).
 
 \paragraph{Clamp usage in the pilot.}
 Across all 4,000 retained draws per model, the table counts draw--epoch
@@ -896,28 +1093,23 @@ tangent continuation is used throughout posterior sampling.
 These counts measure use of the clamps under the fitted models.
 Changes to posterior estimates would require a comparison fit.
 
-\paragraph{Clamping and continuation.}
-Both traversal models use the same soft clamp as phase to map \(s_j\)
-into \(\widehat s_j\) within \([s_{\min},s_{\max}]\). The resulting
-coordinate \(u_j=\operatorname{asinh}(\widehat s_j/\delta)\) stays
-within the interval on which the turning basis is normalized. The transition scale is
-\(0.009\) mag in the two-band fits and \(0.013\) mag in the three-band
-fit, using \(\epsilon_s=10^{-3}\).
-The signed continuation distance is \(r_{s,j}=s_j-\widehat s_j\).
-The traversal supplies \(u_j\) and \(r_{s,j}\) to the model-flux
-calculation in Section~\ref{sec:model-flux}.
+\section{Provenance}
+\label{app:provenance}
 
-\begin{center}
-\begin{tabular}{lcc}
-\toprule
-Fit & Arclength scale \(\delta\) (mag) & Turning interval (mag) \\
-\midrule
-Plain \(g/r\) & \(0.05\) & \([-4.5,4.5]\) \\
-Extended \(g/r\) & \(0.005\) & \([-4.5,4.5]\) \\
-\(g/r/i\) & \(0.05\) & \([-6.5,6.5]\) \\
-\bottomrule
-\end{tabular}
-\end{center}
+The \emph{pilot sample} is the fixed set of 73 ZTF DR2 Type Ia
+supernovae used to test convergence of all three model variants.
+This note describes the likelihood and posterior used by the pilot runs
+\src{rc73/gr2}, \src{rc73/xgq}, and \src{rc73/gri-r}. The fitting code is from
+\src{5627c8c} on the Mac and is identical at \src{1cc7d13} on the fitting branch.
+The last run uses a locally generated re-whitened input. The input JSONs and
+launch commands determine the settings reported below.
 
+
+
+The launchers \src{run_recipe2.py} and \src{run_gri_r.py} in the Mac's
+\src{runs/conv-out} select the following inputs under
+\src{jax/seeds/conv}. These are \src{n73gr/data-gr-w2.json},
+\src{n73x/data-xgq1n-rc.json}, and \src{n73ba/data-gri-bwr-rc.json},
+respectively.
 
 \end{document}
