@@ -637,7 +637,7 @@ instrumental sources of error are thus modeled.
   \node[dag parameters,text width=5.55cm] (scatter) at (10.88,6.70) {
     \textbf{Band model-error floor}\enspace \(\circ\,\sigma_b\)};
   \node[dag input,text width=5.55cm] (noise) at (10.88,4.85) {
-    \textbf{Fixed variance inputs}\\ \(f_j^{\rm plug},\ \sigma_{f,j}\)};
+    \textbf{Recorded flux and error}\\ \(f_j,\ \sigma_{f,j}\)};
 
   \node[dag point] (cal) at (3.85,2.85) {};
   \node[dag label,below right=4pt and 5pt of cal] {\textbf{Chip-corrected model flux \(\widehat F_j\)}};
@@ -655,9 +655,8 @@ instrumental sources of error are thus modeled.
 \caption{From model flux to the observed epoch flux. The epoch's band
 and chip group select the calibration and scale. The model evaluates the
 Gaussian mixture with chip-corrected mean \(\widehat F_j\) and component variances
-\(V_j\) and \(100V_j\) at the observed \(f_j\). The recorded flux also
-supplies the fixed value \(f_j^{\rm plug}\) used in the variance
-calculation. The parameters for the light curve enter this diagram
+\(V_j\) and \(100V_j\) at the observed \(f_j\). The recorded flux \(f_j\) also
+scales the fractional floor in \(V_j\). The parameters for the light curve enter this diagram
 through \(F_j\).}
 \label{fig:dag-observed}
 \end{figure}
@@ -705,9 +704,10 @@ and fixed variance inputs, the fitted likelihood factorizes over epochs:
  &= \prod_n \prod_{j\in\mathcal E_n} \mathcal L_j ,
 \end{align}
 where \(\mathcal E_n\) is the epoch set for object \(n\).
-The Gaussian's common normalization is dropped in the Stan and JAX
-log targets. The criterion evaluated by \src{neg2_loglike_mix} holds each
-plug-in \(V_j\) input fixed while scoring its recorded flux.
+The fractional floor multiplies the recorded flux \(f_j\) rather than the
+model flux, so \(V_j\) depends on the parameters only through \(\sigma_b\).
+Because \(\sigma_b\) is fitted, \(\log V_j\) is retained in the Stan and JAX
+targets; only the constant \(\log 2\pi\) is dropped.
 
 \subsection{Priors}
 \label{sec:priors}
