@@ -3907,6 +3907,42 @@ With the per-chip terms, length alone brings the sixty under 1.05 everywhere. 1.
 and what remains is the slow switching of objects 13 and 38. Output:
 `/tmp/dg-chip/runs/kc12-mix-chip-n60` on the Mac, report `scratch/chip_report_8x3000.txt`.
 
+## 2026-12-05 — the validation sample out of sample at the per-chip K_Psi = 12 mixture globals
+
+Training run: the sixty at K_Psi = 12, Gaussian + 1% outlier mixture (k = 10), x_psi box 50,
+sampled per-chip terms, 8 x 3000 draws (ledger 17b); the JAX draws rebuilt into rot_xgq's
+columns by `jax/jax_to_run.py` (a, b, c, d, c_0, d_0, flips from w_coef; checked against a
+CmdStan run's own columns to 1.5e-7, its CSV rounding). `stan/rot_oos.stan` now carries the
+mixture, the x_psi box and this object's own per-chip terms (its non-reference field/rcid groups,
+z ~ N(0, 1) per copy at rot_xgq's widths); the old run is its special case. `oos_fit.py`, G = 40,
+warmup 120, 10 draws, main run capped at 900 s (`--timeout`).
+
+106 of 110 fitted: ZTF18acmyihj, ZTF19aarnqzw, ZTF19aathcvn ran over the cap and ZTF18abuqugw
+(45 min in warmup) was set aside; abuqugw and aathcvn are the two with the far Delta-t optimum at
+K = 8. Two objects keep two x_psi solutions in separate chains, R-hat 1.08 (ZTF19abfdszw) and 1.26
+(ZTF20actskcf); 3 divergences in all; every other object R-hat <= 1.012.
+
+Dispersion step (`oos_dispersion.py`): the reference chip of each band has no per-chip term (its
+zero point is m_peak and colr), so its zero-point error, 2.61% g and 1.70% r, is now added to each
+object's error budget (`--zp-sd`, default the run's zp_sd; g moves M_g and colr0, r moves colr0).
+Through the colour coefficient it is worth 0.057 mag on the standardised magnitude. kappa = 0 at
++16.63 d (16-84% +16.48 to +16.88). Milky Way F99 x 0.86 (3.16, 1.03), v_pec 250 km/s. sigma_int on
+the same 106 objects (stat error about 0.019, spread over globals under 0.01):
+
+| standardised on          | K = 8 | K = 8, ref chip | new | new, ref chip |
+|--------------------------|-------|-----------------|-----|---------------|
+| nothing                  | 0.638 | 0.637 | 0.644 | 0.643 |
+| colour                   | 0.378 | 0.373 | 0.387 | 0.381 |
+| colour, x_p              | 0.259 | 0.253 | 0.259 | 0.252 |
+| colour, x_s, x_p         | 0.245 | 0.238 | 0.247 | 0.240 |
+| colour, x_s, x_p, x_psi  | 0.244 | 0.237 | 0.236 | 0.229 |
+
+The per-chip terms in the fit do not lower the scatter (0.245 and 0.247 without the reference
+term): they marginalise each secondary chip's calibration into the posterior, and the median
+within-copy sd of M_g is 0.015 mag (0.017 at K = 8). The reference-chip term lowers sigma_int by
+0.007. x_psi now earns a place (0.247 to 0.236); at K = 8 it did not. Outputs
+`runs/oos-kc12-mix-chip-n60/dispersion*`.
+
 ## 2026-12-04 — the validation sample out of sample, at the K = 8 globals
 
 `runs/oos-xgq-R-k812-n60` (gitignored; a copy is kept outside the repository).
