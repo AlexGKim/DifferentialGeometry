@@ -750,8 +750,12 @@ The raw traversal and turning mode vectors have standard normal priors,
 and \(d_0\) carries a flat term. The turning amplitudes have
 zero-centered normal terms of scale \(s_\psi\) and a hard bound of
 \(\pm 50\). The positive scale \(s_\psi\) has a half-normal prior
-of width 10. The amplitude term includes \(-N_{\rm SN}\log s_\psi\)
-as implemented in \src{jax/dgsn_jax1n.py}.
+of width 10. The normal terms are evaluated on all \(N_{\rm SN}\)
+components of the sum-to-zero vector, so they carry
+\(-N_{\rm SN}\log s_\psi\) (\src{jax/dgsn_jax1n.py}). A density on the
+\((N_{\rm SN}-1)\)-dimensional subspace would carry
+\(-(N_{\rm SN}-1)\log s_\psi\). The difference is a factor \(1/s_\psi\) in
+the prior, which moves \(s_\psi\) by about \(1/(2N_{\rm SN})\).
 
 \section{Other contributions to the posterior}
 \label{sec:remaining}
