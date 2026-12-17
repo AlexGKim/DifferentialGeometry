@@ -823,6 +823,72 @@ the direction of each mode. With the pilot settings its range is about
 mode, the latter evaluated without the centering row. Both mean-curve models have
 \(\ell_{\rm gauge}=0\).
 
+\section{Variations to consider}
+\label{sec:variations}
+
+The items below are settings of the pilot that could be relaxed or changed.
+Each one changes the model, so each needs a comparison fit before it is adopted.
+Where a comparison exists, it is cited.
+
+\paragraph{Priors already relaxed.}
+On the pilot sample the time-deviation width \(d_{\rm sd}\) was raised from 3 to
+10 days and the normal terms on the stretch and \(g-r\) deviations were removed
+(\src{dev_sd} \(=0\)). Plain \(g/r\) converged with these changes. For
+\(g/r/i\), the posterior agreed with the earlier run to 0.06 standard
+deviations rms (\src{docs/HANDOFF.md}).
+
+\paragraph{Priors that could be relaxed next.}
+\begin{description}
+\item[Anchor magnitude.] \(M_n\sim\mathcal N(m_{\rm bright},1\,{\rm mag})\)
+  closes a plateau on which an object's model flux goes to zero and every epoch
+  is assigned to the outlier component. Without it, one 73-object chain stalled
+  at \(M_n=27.4\). Variation: widen or remove it.
+\item[\(r-i\) deviations.] The unit-width normal term was kept when the other
+  deviation terms were removed. Variation: remove it.
+\item[Anchor angle.] \(d_0\sim\mathcal N(0,0.05^2)\) holds the time of \(s=0\).
+  Variation: widths 0.02 and 0.1 rad. Neither has been run.
+\item[Mean time offset.] The mean-curve fits use \(\mathcal N(0,10)\) days, and
+  extended \(g/r\) uses \(\mathcal U(-3,3)\) days. Variation: use one prior for
+  all three fits.
+\item[Amplitude scale.] \(s_\psi\) has a half-normal prior of width 10, and its
+  normal terms count \(N_{\rm SN}\) rather than \(N_{\rm SN}-1\) components.
+\item[Hard boxes.] \(|x_{\psi,n}|\le50\), \(|x_{s,n}|,|x_{p,n}|\le20\), and
+  \(|\Delta_n|\le10^6\) days. Variation: check whether any box is reached in
+  the retained draws, and remove those that are not.
+\end{description}
+
+\paragraph{Gauge and normalization (extended \(g/r\)).}
+\begin{description}
+\item[Turning gauge interval.] Use the turning interval \(\pm4.5\) mag in place
+  of \([-6,5]\) mag (Section~\ref{sec:remaining}).
+\item[Gauge term.] Keep or drop \(\ell_{\rm gauge}\). It is a prior on mode
+  direction with a range of about 5.3 nats for the turning mode and 0.8 nats
+  for the traversal mode. These two items act on the same prior and are best
+  tested together.
+\end{description}
+
+\paragraph{Structure.}
+\begin{description}
+\item[Turning interval.] On the 60 \(i\)-rich objects with plain \(g/r\) and an
+  earlier setup, \(\pm4\) mag gave a log posterior 70 nats higher than
+  \(\pm4.5\) mag. The common \(g-r\) mean moved by 0.009 mag, \(\mu_\Delta\) by
+  0.2 days (about one standard deviation), and per-object parameters by at most
+  0.26 standard deviations rms (\src{conv/n60r40-gr} in the project files). The
+  upper end of the interval has not been varied.
+\item[Continuation.] Every retained draw continues at least one epoch along
+  the end tangent (see the clamp-usage table). The effect on the
+  posterior is unmeasured. Variation: a wider turning interval, or a
+  continuation with constant curvature.
+\item[Arclength scale.] \(\delta=0.005\) mag in extended \(g/r\) and \(0.05\)
+  mag in the mean-curve fits. Variation: one value for all three fits.
+\item[Orders.] \(K_q=8\), \(K_\psi=12\) or 16, \(K_a=8\), \(K_c=12\), \(K_e=16\).
+\item[Likelihood.] The outlier weight (1 percent) and width (10 times) are fixed,
+  and so are the chip widths. Variation: fit the outlier weight, or propagate the
+  uncertainty of the chip widths.
+\item[Reference time.] The pilot used rule v1, and later runs use v4. The
+  pilot has not been rerun with v4.
+\end{description}
+
 \appendix
 \section{Numerical integration}
 \label{app:integration}
