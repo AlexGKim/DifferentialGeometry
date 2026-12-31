@@ -4003,3 +4003,79 @@ above (which differ by under 0.001).
 colour, x_s, x_p on the direct scale: stat 0.019, spread over globals 0.008.
 DR2's mwebv_err is zero throughout; a correlated SFD error of 16 percent of E
 moves sigma_int by about 0.001. Outputs `dispersion` (final, = `dispersion-Rg3.16`), `dispersion-Rg3.29`.
+
+---
+
+## 2026-12-11 — stage4-gr-stable: Stage 4 on 441 objects, `g` and `r`, normal amplitude prior
+
+`runs/stage4-n441/xgq1n-n441` (gitignored), finished 2026-12-11. Tag
+`stage4-gr-stable`. The first 400-plus-object fit with no global modes and no
+divergences, and the stable reference for the `g`/`r` model. It is **not**
+converged to R-hat 1.01, and object 153 sits in its lesser state — see Known gaps.
+
+### Inputs
+
+| | |
+|---|---|
+| commit | `90ee34d` (code run); this entry and its scripts are the tag's commit |
+| program | `stan/rot_xgq1n.stan`: `rot_xgq`, `Kc = 12`, per-chip `z_zp`/`z_off`, 1% outlier mixture, `x_psi_dev ~ normal(0, s_psi)`, `s_psi ~ normal+(0, 10)` |
+| sampler | `jax/warm_nuts.py --model xgq1n`, BlackJAX NUTS, jax 0.12.1, blackjax 1.7.1; `jax/check_xgq1n.py` matches Stan `log_prob` to 4e-16 (lp) and 6e-13 (gradient) |
+| selection | `training_split()[0]`, 441 objects: the 442 less ZTF18aamlhee, which fails `peak_anchored` (no `g` or `r` before +16.9 d rest frame); validation 110, hash `2ef464e948`, unchanged by the cut |
+| `data.json` | sha256 `b351dcad10403702…`, 31933 epochs, `N_grp` 482 |
+| `names.json` | sha256 `0c27aa90b8fd336c…` |
+| seed | `jax/seeds/kc12-mix-chip-n60.json` (sha256 `2d1a8c809352545d…`), from `runs/xfer/kc12-mix-chip-n60` chains 1, 2, 3, 6 at draw 3000 |
+| `inits-1..4.json` | sha256 `44fe2142…`, `3e5118dc…`, `46d2aa5b…`, `d9443618…` |
+
+### Commands
+
+```
+python jax/export_seed.py --data runs/xfer/kc12-mix-chip-n60/data.json \
+    --chains <c1 c2 c3 c6, each draws.csv + adapt.json> --drop-chip --out jax/seeds/kc12-mix-chip-n60.json
+python scripts/xgq_scale.py --train --seed jax/seeds/kc12-mix-chip-n60.json --out runs/stage4-n441/xgq1n-n441
+python scripts/chip_pad_run.py runs/stage4-n441/xgq1n-n441
+python scripts/xgq1n_spsi_init.py runs/stage4-n441/xgq1n-n441
+scripts/stage4_launch_chain.sh runs/stage4-n441/xgq1n-n441 c        # c = 1..4
+python scripts/stage4_diag.py runs/stage4-n441/xgq1n-n441 ZTF19aaujzqh
+```
+
+`xgq_scale.py`'s gate passed for every chain (carried objects' `ll_sn` to 6e-12).
+Warmup 500, then 1000 draws per chain: about 7.3 h of warmup and 6.6 to 7.1 h of
+draws per chain (logged 26423 s, then 50125 to 51932 s in all), four chains at once
+on an Apple laptop. The run was restarted once from scratch after a reboot.
+
+### Diagnostics (`scripts/stage4_diag.py`, 4 x 1000)
+
+| | |
+|---|---|
+| divergences | 0, 0, 0, 0; every tree 1023 leapfrogs |
+| max R-hat | 1.062; 9 of 3654 above 1.05, all `d_dev`; 179 above 1.01 |
+| `w_coef` | max R-hat 1.050, min bulk ESS 102; chain means within 0.54 sd of each other |
+| `lp__` | R-hat 1.008 |
+| `s_psi` | 0.745, R-hat 1.011, ESS 465 |
+| min bulk ESS | 84 (`d_dev`) |
+
+The `d_dev` R-hats are a slow common drift: chain means of the worst thirty
+differ by about 0.01 d against an object-to-object sd of 0.33 d; `mu_delta`
+R-hat 1.018.
+
+### What led here
+
+- 442 objects, flat `x_psi` box (`rot_xgq`): two global modes, max R-hat 1.75.
+- Normal amplitude prior at 60 objects: R-hat at most 1.004, the two-state
+  objects 13 and 38 single-moded; out of sample on the 110 validation objects,
+  fixed-phase dispersion 0.240 to 0.223 mag.
+- Prior at 442 from the old modes' last draws: the global modes merged; one
+  chain held object 153 in a state about 20 lp higher.
+- Object 153 planted in that state: it held, but a chain moved ZTF18aamlhee 33 d
+  early, past the +45 d phase limit (lp +620, 146 divergences), hence the cut.
+
+### Known gaps
+
+- **Object 153 (ZTF19aaujzqh) is in its lesser state in every chain.**
+  `scripts/stage4_swap153.py` at each chain's final draw, everything else held:
+  the `x_s` 0.13 to 0.15, `m_peak` 16.83 state is a separate local maximum, 3.9
+  to 6.4 lp above the visited `x_s` 0.02 to 0.05, `m_peak` 16.89 one. A run with
+  153 left out (`runs/stage4-n440`, launched 2026-12-11) measures what it does
+  to the globals.
+- Not converged to 1.01; extending the chains is the obvious next step.
+- `g` and `r` only: the archive's `i` photometry is dropped.
