@@ -13,11 +13,15 @@ file.** Here: the data, the traps, the tooling.
    invariant; flux because ZTF errors are Gaussian there and negative fluxes are
    meaningful. **Never convert data to magnitudes.**
 2. **`z < 0.05`.** A two-band model has no SED and cannot self-consistently
-   K-correct; the cut keeps the correction small enough to neglect.
-3. **External SED templates and extinction laws quantify systematics only** —
-   never to fit. Initialisation is exempt: it sets where chains start, not what
-   they converge to, so SALT2 places the starting point (`model-definition.tex`
-   §5) and dispersed-start agreement is what checks it.
+   K-correct within the fit; the cut bounds the correction, it does not make it
+   negligible for distances. The Hsiao template puts it at -0.14 mag in g and
+   -0.15 in r at peak at `z = 0.05`, and at +0.08 and -0.19 at +15 d
+   (`scripts/kcorr.py`). It is removed after the fit, as Milky Way dust is.
+3. **External SED templates and extinction laws never enter the fit.** They
+   quantify systematics, and correct the fitted curves downstream for Milky Way
+   dust and the K-correction. Initialisation is exempt: it sets where chains
+   start, not what they converge to, so SALT2 places the starting point
+   (`model-definition.tex` §5) and dispersed-start agreement is what checks it.
 
 Others were retired 2026-08-28 and are in the backlog. **SALT2 strictly
 downstream** and **evaluation is out-of-sample** must be re-established before
